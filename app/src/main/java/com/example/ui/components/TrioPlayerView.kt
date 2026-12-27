@@ -25,9 +25,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.LiveTv
@@ -35,6 +39,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -96,15 +103,27 @@ fun TrioPlayerSurface(
     onOpenTracksSheet: () -> Unit,
     onEnterPip: () -> Unit,
     onAddPlaylistClick: () -> Unit,
+    onPreviousChannel: (() -> Unit)? = null,
+    onNextChannel: (() -> Unit)? = null,
+    onOpenChannelsDrawer: (() -> Unit)? = null,
+    onBackClick: (() -> Unit)? = null,
+    drawerOpen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalTrioAccent.current
     val strings = LocalAppStrings.current
     var controlsVisible by remember { mutableStateOf(false) }
+    var controlsResetTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(controlsVisible, telemetry.isPlaying) {
-        if (controlsVisible && telemetry.isPlaying) {
-            delay(3500L)
+    LaunchedEffect(drawerOpen) {
+        if (drawerOpen) {
+            controlsVisible = false
+        }
+    }
+
+    LaunchedEffect(controlsVisible, controlsResetTick, telemetry.isPlaying, telemetry.isBuffering, drawerOpen) {
+        if (controlsVisible && !drawerOpen && (telemetry.isPlaying || telemetry.isBuffering)) {
+            delay(1000L)
             controlsVisible = false
         }
     }
@@ -206,65 +225,6 @@ fun TrioPlayerSurface(
             }
         }
 
-        // Top-left CANLI badge (shown when playing a live stream)
-        if (hasStream && telemetry.isLive) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(10.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(LiveRedBg)
-                    .border(1.dp, LiveRedBorder, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(LiveRed)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = strings.liveBadge,
-                    color = TextPrimary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp
-                )
-            }
-        }
-
-        // Bottom-left real telemetry badges (HD / 24 FPS / STEREO) — strictly from real ExoPlayer format!
-        if (hasStream && !controlsVisible && telemetry.errorMessage == null) {
-            val badges = buildList {
-                if (telemetry.resolutionBadge.isNotBlank()) add(telemetry.resolutionBadge)
-                if (telemetry.fpsBadge.isNotBlank()) add(telemetry.fpsBadge)
-                if (telemetry.audioBadge.isNotBlank()) add(telemetry.audioBadge)
-            }
-            if (badges.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    badges.forEach { badge ->
-                        Text(
-                            text = badge,
-                            color = Color(0xFF12141A),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.White.copy(alpha = 0.86f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-        }
-
         // Buffering spinner
         if (hasStream && telemetry.isBuffering && telemetry.errorMessage == null) {
             Box(
@@ -328,9 +288,9 @@ fun TrioPlayerSurface(
             }
         }
 
-        // Interactive overlay controls (auto-hides after 3.5s)
+        // Interactive overlay controls — hides ALL chrome after 1 second
         AnimatedVisibility(
-            visible = hasStream && controlsVisible && err == null,
+            visible = hasStream && controlsVisible && err == null && !drawerOpen,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -341,21 +301,64 @@ fun TrioPlayerSurface(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.65f),
-                                Color.Black.copy(alpha = 0.15f),
-                                Color.Black.copy(alpha = 0.78f)
+                                Color.Black.copy(alpha = 0.68f),
+                                Color.Black.copy(alpha = 0.18f),
+                                Color.Black.copy(alpha = 0.82f)
                             )
                         )
                     )
             ) {
-                // Top row: title + PiP + Aspect + Tracks
+                // Top row: Back (fullscreen) + CANLI badge (live) + title + Tracks + Aspect + PiP
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(
+                            horizontal = if (isFullscreen) 18.dp else 8.dp,
+                            vertical = if (isFullscreen) 12.dp else 6.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (isFullscreen && onBackClick != null) {
+                        IconButton(
+                            onClick = onBackClick,
+                            modifier = Modifier.testTag("fullscreen_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = strings.backToHome,
+                                tint = TextPrimary
+                            )
+                        }
+                    }
+
+                    if (telemetry.isLive) {
+                        Row(
+                            modifier = Modifier
+                                .padding(start = 4.dp, end = 6.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(LiveRedBg)
+                                .border(1.dp, LiveRedBorder, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(LiveRed)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = strings.liveBadge,
+                                color = TextPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp
+                            )
+                        }
+                    }
+
                     Text(
                         text = telemetry.title,
                         color = TextPrimary,
@@ -365,16 +368,22 @@ fun TrioPlayerSurface(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f)
-                            .padding(start = 6.dp)
+                            .padding(start = 4.dp)
                     )
-                    IconButton(onClick = onOpenTracksSheet) {
+                    IconButton(onClick = {
+                        controlsResetTick++
+                        onOpenTracksSheet()
+                    }) {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = strings.engineTracksTitle,
                             tint = TextPrimary
                         )
                     }
-                    IconButton(onClick = onCycleAspectRatio) {
+                    IconButton(onClick = {
+                        controlsResetTick++
+                        onCycleAspectRatio()
+                    }) {
                         Icon(
                             imageVector = Icons.Rounded.AspectRatio,
                             contentDescription = strings.screenSizeTitle,
@@ -392,32 +401,139 @@ fun TrioPlayerSurface(
                     }
                 }
 
-                // Center Play/Pause
-                IconButton(
-                    onClick = { engine.togglePlayPause() },
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(ObsidianSurface.copy(alpha = 0.8f))
-                        .border(1.dp, accent.primary.copy(alpha = 0.7f), CircleShape)
-                        .testTag("player_play_pause_button")
+                // Center playback controls:
+                // Live -> [Prev Channel] [Play/Pause] [Next Channel]
+                // VOD / Series -> [-15s] [Play/Pause] [+15s]
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (telemetry.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (telemetry.isPlaying) "Pause" else "Play",
-                        tint = accent.primary,
-                        modifier = Modifier.size(30.dp)
-                    )
+                    if (telemetry.isLive) {
+                        if (onPreviousChannel != null) {
+                            IconButton(
+                                onClick = {
+                                    controlsResetTick++
+                                    onPreviousChannel()
+                                },
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .background(ObsidianSurface.copy(alpha = 0.78f))
+                                    .border(1.dp, ObsidianBorder, CircleShape)
+                                    .testTag("player_prev_channel_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipPrevious,
+                                    contentDescription = "Önceki kanal",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        SeekStepButton(
+                            label = "15",
+                            isForward = false,
+                            testTag = "player_rewind_15_button",
+                            onClick = {
+                                controlsResetTick++
+                                engine.seekBy(-15_000L)
+                            }
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            controlsResetTick++
+                            engine.togglePlayPause()
+                        },
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(ObsidianSurface.copy(alpha = 0.84f))
+                            .border(1.5.dp, accent.primary.copy(alpha = 0.85f), CircleShape)
+                            .testTag("player_play_pause_button")
+                    ) {
+                        Icon(
+                            imageVector = if (telemetry.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (telemetry.isPlaying) "Pause" else "Play",
+                            tint = accent.primary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+
+                    if (telemetry.isLive) {
+                        if (onNextChannel != null) {
+                            IconButton(
+                                onClick = {
+                                    controlsResetTick++
+                                    onNextChannel()
+                                },
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .background(ObsidianSurface.copy(alpha = 0.78f))
+                                    .border(1.dp, ObsidianBorder, CircleShape)
+                                    .testTag("player_next_channel_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = "Sonraki kanal",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        SeekStepButton(
+                            label = "15",
+                            isForward = true,
+                            testTag = "player_forward_15_button",
+                            onClick = {
+                                controlsResetTick++
+                                engine.seekBy(15_000L)
+                            }
+                        )
+                    }
                 }
 
-                // Bottom row: seekbar (VOD/Series) or Mute + Fullscreen
+                // Bottom area: real telemetry badges + seekbar (VOD/Series) + Mute / Kanallar / Fullscreen
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(
+                            horizontal = if (isFullscreen) 18.dp else 8.dp,
+                            vertical = if (isFullscreen) 12.dp else 6.dp
+                        )
                 ) {
+                    val badges = buildList {
+                        if (telemetry.resolutionBadge.isNotBlank()) add(telemetry.resolutionBadge)
+                        if (telemetry.fpsBadge.isNotBlank()) add(telemetry.fpsBadge)
+                        if (telemetry.audioBadge.isNotBlank()) add(telemetry.audioBadge)
+                    }
+                    if (badges.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            badges.forEach { badge ->
+                                Text(
+                                    text = badge,
+                                    color = Color(0xFF12141A),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.White.copy(alpha = 0.86f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
                     if (!telemetry.isLive && telemetry.durationMs > 0L) {
                         Row(
                             modifier = Modifier
@@ -434,6 +550,7 @@ fun TrioPlayerSurface(
                             Slider(
                                 value = (telemetry.positionMs.toFloat() / telemetry.durationMs.toFloat()).coerceIn(0f, 1f),
                                 onValueChange = { frac ->
+                                    controlsResetTick++
                                     engine.seekTo((frac * telemetry.durationMs).toLong())
                                 },
                                 colors = SliderDefaults.colors(
@@ -459,17 +576,55 @@ fun TrioPlayerSurface(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { engine.toggleMute() }) {
-                            Icon(
-                                imageVector = if (telemetry.isMuted) {
-                                    Icons.AutoMirrored.Rounded.VolumeOff
-                                } else {
-                                    Icons.AutoMirrored.Rounded.VolumeUp
-                                },
-                                contentDescription = "Mute",
-                                tint = TextPrimary
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                controlsResetTick++
+                                engine.toggleMute()
+                            }) {
+                                Icon(
+                                    imageVector = if (telemetry.isMuted) {
+                                        Icons.AutoMirrored.Rounded.VolumeOff
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.VolumeUp
+                                    },
+                                    contentDescription = "Mute",
+                                    tint = TextPrimary
+                                )
+                            }
+
+                            if (onOpenChannelsDrawer != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .padding(start = 6.dp)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ObsidianSurface.copy(alpha = 0.82f))
+                                        .border(1.dp, accent.primary.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            controlsVisible = false
+                                            onOpenChannelsDrawer()
+                                        }
+                                        .padding(horizontal = 14.dp)
+                                        .testTag("player_channels_button"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                        contentDescription = "Kanallar",
+                                        tint = accent.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Kanallar",
+                                        color = accent.primary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
+
                         IconButton(
                             onClick = onToggleFullscreen,
                             modifier = Modifier.testTag("player_overlay_fullscreen_btn")
@@ -488,6 +643,39 @@ fun TrioPlayerSurface(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SeekStepButton(
+    label: String,
+    isForward: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(ObsidianSurface.copy(alpha = 0.78f))
+            .border(1.dp, ObsidianBorder, CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = if (isForward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
+            contentDescription = if (isForward) "$label saniye ileri" else "$label saniye geri",
+            tint = TextPrimary,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = if (isForward) "+${label}s" else "-${label}s",
+            color = TextPrimary,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

@@ -41,6 +41,7 @@ import com.example.ui.screens.CategoryHideScreen
 import com.example.ui.screens.FullscreenPlayerScreen
 import com.example.ui.screens.LiveScreen
 import com.example.ui.screens.PlaylistLoginScreen
+import com.example.ui.screens.SeriesEpisodesSheet
 import com.example.ui.screens.SeriesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VodScreen
@@ -199,6 +200,40 @@ private fun TrioTvRoot(
             engine = viewModel.playerEngine,
             telemetry = telemetry,
             aspectRatioMode = prefs.aspectRatio,
+            liveStreams = liveStreams,
+            liveCategories = liveCategories,
+            liveDisplayNames = liveDisplayNames,
+            selectedLiveCategory = liveCat,
+            liveTotalCount = liveTotal,
+            vodStreams = vodStreams,
+            vodCategories = vodCategories,
+            vodDisplayNames = vodDisplayNames,
+            selectedVodCategory = vodCat,
+            vodTotalCount = vodTotal,
+            seriesCards = groupedSeriesCards,
+            seriesCategories = seriesCategories,
+            seriesDisplayNames = seriesDisplayNames,
+            selectedSeriesCategory = seriesCat,
+            seriesTotalCount = groupedSeriesTotal,
+            onSelectCategory = { type, category ->
+                when (type) {
+                    StreamType.LIVE -> viewModel.setLiveCategory(category)
+                    StreamType.VOD -> viewModel.setVodCategory(category)
+                    StreamType.SERIES -> viewModel.setSeriesCategory(category)
+                }
+            },
+            onLoadMore = { type ->
+                when (type) {
+                    StreamType.LIVE -> viewModel.loadMoreLive()
+                    StreamType.VOD -> viewModel.loadMoreVod()
+                    StreamType.SERIES -> viewModel.loadMoreSeries()
+                }
+            },
+            onPlayLive = { ch -> viewModel.playStreamItem(ch, isLive = true) },
+            onPlayVod = { movie -> viewModel.playStreamItem(movie, isLive = false) },
+            onSelectSeries = { card -> viewModel.openSeriesCard(card) },
+            onPreviousChannel = { viewModel.playAdjacentLiveChannel(-1) },
+            onNextChannel = { viewModel.playAdjacentLiveChannel(1) },
             onExitFullscreen = { isFullscreen = false },
             onCycleAspectRatio = { viewModel.cycleAspectRatio() },
             onOpenTracksSheet = { showTracksSheet = true },
@@ -411,6 +446,8 @@ private fun TrioTvRoot(
                                 viewModel.clearSyncError()
                                 showLoginScreen = true
                             },
+                            onPreviousChannel = { viewModel.playAdjacentLiveChannel(-1) },
+                            onNextChannel = { viewModel.playAdjacentLiveChannel(1) },
                             onLoadMore = { viewModel.loadMoreLive() }
                         )
 
@@ -508,6 +545,23 @@ private fun TrioTvRoot(
             onSelectAudio = { viewModel.selectAudioTrack(it) },
             onSelectSubtitle = { viewModel.selectSubtitleTrack(it) },
             onDismiss = { showTracksSheet = false }
+        )
+    }
+
+    val activeSeries = selectedSeries
+    if (activeSeries != null) {
+        SeriesEpisodesSheet(
+            series = activeSeries,
+            episodes = episodes,
+            isLoading = episodesLoading,
+            onEpisodeClick = { ep ->
+                viewModel.playEpisode(
+                    series = activeSeries,
+                    episode = ep,
+                    onOpenPlayer = { isFullscreen = true }
+                )
+            },
+            onDismiss = { viewModel.dismissSeriesSheet() }
         )
     }
 }

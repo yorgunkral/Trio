@@ -317,21 +317,11 @@ fun SeriesScreen(
             onDismiss = { showCategorySheet = false }
         )
     }
-
-    if (selectedSeries != null) {
-        SeriesEpisodesSheet(
-            series = selectedSeries,
-            episodes = episodes,
-            isLoading = episodesLoading,
-            onEpisodeClick = { ep -> onEpisodeClick(selectedSeries, ep) },
-            onDismiss = onDismissSeriesSheet
-        )
-    }
 }
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SeriesEpisodesSheet(
+fun SeriesEpisodesSheet(
     series: StreamItemEntity,
     episodes: List<SeriesEpisode>,
     isLoading: Boolean,

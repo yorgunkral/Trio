@@ -111,6 +111,8 @@ fun LiveScreen(
     onOpenTracksSheet: () -> Unit,
     onEnterPip: () -> Unit,
     onAddPlaylistClick: () -> Unit,
+    onPreviousChannel: () -> Unit = {},
+    onNextChannel: () -> Unit = {},
     onLoadMore: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -137,6 +139,8 @@ fun LiveScreen(
             onOpenTracksSheet = onOpenTracksSheet,
             onEnterPip = onEnterPip,
             onAddPlaylistClick = onAddPlaylistClick,
+            onPreviousChannel = onPreviousChannel,
+            onNextChannel = onNextChannel,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)

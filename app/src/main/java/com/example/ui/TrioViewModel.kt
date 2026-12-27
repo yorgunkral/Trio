@@ -632,6 +632,19 @@ class TrioViewModel(
         }
     }
 
+    fun playAdjacentLiveChannel(delta: Int) {
+        val list = liveStreams.value
+        if (list.isEmpty()) return
+        val currentId = telemetry.value.streamId
+        val idx = list.indexOfFirst { it.id == currentId }
+        val targetIndex = if (idx < 0) {
+            0
+        } else {
+            ((idx + delta) % list.size + list.size) % list.size
+        }
+        playStreamItem(list[targetIndex], isLive = true)
+    }
+
     /**
      * Always opens the clean Season -> Episode Sheet for BOTH M3U grouped series and Xtream series!
      */
