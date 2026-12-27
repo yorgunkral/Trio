@@ -80,15 +80,15 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (!isInPictureInPictureMode && !isChangingConfigurations) {
-            // Pause playback cleanly when app goes to background (not during PiP/rotation)
-            viewModel.playerEngine.exoPlayer.pause()
+            runCatching { viewModel.playerEngine.exoPlayer.pause() }
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
         if (isFinishing) {
-            viewModel.playerEngine.release()
+            // Keep the Application-scoped singleton alive; only stop playback cleanly
+            runCatching { viewModel.playerEngine.stop() }
         }
     }
 

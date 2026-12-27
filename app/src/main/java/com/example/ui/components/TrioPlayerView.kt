@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
+import com.example.R
 import com.example.data.local.AspectRatioMode
 import com.example.player.PlayerTelemetry
 import com.example.player.TrioPlayerEngine
@@ -128,9 +130,12 @@ fun TrioPlayerSurface(
     ) {
         // Single ExoPlayer AndroidView surface
         if (hasStream) {
+            var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    val view = LayoutInflater.from(ctx)
+                        .inflate(R.layout.trio_player_view, null, false) as PlayerView
+                    view.apply {
                         useController = false
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                         layoutParams = FrameLayout.LayoutParams(
@@ -140,7 +145,7 @@ fun TrioPlayerSurface(
                         player = engine.exoPlayer
                         this.resizeMode = resizeMode
                         keepScreenOn = true
-                    }
+                    }.also { playerViewRef = it }
                 },
                 update = { view ->
                     if (view.player !== engine.exoPlayer) {
@@ -151,9 +156,10 @@ fun TrioPlayerSurface(
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            DisposableEffect(Unit) {
+            DisposableEffect(engine) {
                 onDispose {
-                    // Intentionally do NOT release the singleton engine on screen switch!
+                    // Cleanly detach the old TextureView surface while keeping the singleton engine alive!
+                    playerViewRef?.player = null
                 }
             }
         } else {
@@ -196,24 +202,6 @@ fun TrioPlayerSurface(
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center
                     )
-                    if (!hasActivePlaylist) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(
-                            onClick = onAddPlaylistClick,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accent.primary,
-                                contentColor = accent.onPrimary
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("empty_player_add_playlist_btn")
-                        ) {
-                            Text(
-                                text = strings.addPlaylistBtn,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
                 }
             }
         }

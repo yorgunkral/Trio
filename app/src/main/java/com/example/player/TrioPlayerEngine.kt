@@ -104,7 +104,7 @@ class TrioPlayerEngine(
         .build()
 
     private val renderersFactory = DefaultRenderersFactory(appContext)
-        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         .setEnableDecoderFallback(true)
 
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext, renderersFactory)
@@ -119,7 +119,7 @@ class TrioPlayerEngine(
             /* handleAudioFocus = */ true
         )
         .setHandleAudioBecomingNoisy(true)
-        .setWakeMode(C.WAKE_MODE_NETWORK)
+        .setWakeMode(C.WAKE_MODE_NONE)
         .build()
 
     private val _telemetry = MutableStateFlow(PlayerTelemetry())
@@ -253,12 +253,37 @@ class TrioPlayerEngine(
         userAgent: String = "",
         referrer: String = ""
     ) {
-        if (url.isBlank()) return
+        val raw = url.trim()
+        if (raw.isBlank()) return
+        // Strip optional Kodi-style pipe headers (e.g. "http://.../ch.m3u8|User-Agent=...")
+        val pipeIdx = raw.indexOf('|')
+        val cleanUrl = if (pipeIdx > 0) raw.substring(0, pipeIdx).trim() else raw
+        val pipeHeaders = if (pipeIdx > 0 && pipeIdx + 1 < raw.length) raw.substring(pipeIdx + 1) else ""
+        val parsedUa = extractPipeHeader(pipeHeaders, "User-Agent").ifBlank { userAgent }
+        val parsedRef = extractPipeHeader(pipeHeaders, "Referer")
+            .ifBlank { extractPipeHeader(pipeHeaders, "Referrer") }
+            .ifBlank { referrer }
+
         triedFallbackUrl = false
         retryCount = 0
-        currentUserAgent = userAgent.ifBlank { DEFAULT_UA }
-        currentReferrer = referrer
-        startPlaybackInternal(streamId, title, url, isLive, currentUserAgent, currentReferrer)
+        currentUserAgent = parsedUa.ifBlank { DEFAULT_UA }
+        currentReferrer = parsedRef
+        startPlaybackInternal(streamId, title, cleanUrl, isLive, currentUserAgent, currentReferrer)
+    }
+
+    private fun extractPipeHeader(pipeSection: String, key: String): String {
+        if (pipeSection.isBlank()) return ""
+        val parts = pipeSection.split('&')
+        for (part in parts) {
+            val eq = part.indexOf('=')
+            if (eq > 0) {
+                val k = part.substring(0, eq).trim()
+                if (k.equals(key, ignoreCase = true)) {
+                    return part.substring(eq + 1).trim()
+                }
+            }
+        }
+        return ""
     }
 
     private fun startPlaybackInternal(
@@ -275,15 +300,26 @@ class TrioPlayerEngine(
             url = url,
             isLive = isLive,
             isBuffering = true,
-            isMuted = exoPlayer.volume == 0f
+            isMuted = runCatching { exoPlayer.volume == 0f }.getOrDefault(false)
         )
 
-        val mediaSource = buildMediaSource(url, userAgent, referrer, isLive)
-        exoPlayer.stop()
-        exoPlayer.clearMediaItems()
-        exoPlayer.setMediaSource(mediaSource)
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        try {
+            val mediaSource = buildMediaSource(url, userAgent, referrer, isLive)
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+            exoPlayer.setMediaSource(mediaSource)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+            ensureProgressLoop()
+        } catch (t: Throwable) {
+            _telemetry.update {
+                it.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    errorMessage = t.localizedMessage ?: "Yayın açılamadı"
+                )
+            }
+        }
     }
 
     fun togglePlayPause() {
@@ -361,15 +397,17 @@ class TrioPlayerEngine(
     }
 
     private fun createHttpDataSourceFactory(userAgent: String, referrer: String): OkHttpDataSource.Factory {
-        val headers = mutableMapOf<String, String>(
-            "Connection" to "keep-alive"
-        )
+        val headers = mutableMapOf<String, String>()
         if (referrer.isNotBlank()) {
             headers["Referer"] = referrer
         }
         return OkHttpDataSource.Factory(okHttpClient)
             .setUserAgent(userAgent.ifBlank { DEFAULT_UA })
-            .setDefaultRequestProperties(headers)
+            .apply {
+                if (headers.isNotEmpty()) {
+                    setDefaultRequestProperties(headers)
+                }
+            }
     }
 
     private fun buildMediaSource(

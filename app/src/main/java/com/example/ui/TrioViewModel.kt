@@ -297,17 +297,21 @@ class TrioViewModel(
         viewModelScope.launch {
             try {
                 val playableUrl = repository.resolvePlayableUrl(item)
-                playerEngine.playStream(
-                    streamId = item.id,
-                    title = item.name,
-                    url = playableUrl,
-                    isLive = isLive,
-                    userAgent = item.userAgent,
-                    referrer = item.referrer
-                )
-                repository.markPlayed(item.id)
-                if (isLive) {
-                    launch(Dispatchers.IO) { runCatching { repository.fetchShortEpgForChannel(item) } }
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    playerEngine.playStream(
+                        streamId = item.id,
+                        title = item.name,
+                        url = playableUrl,
+                        isLive = isLive,
+                        userAgent = item.userAgent,
+                        referrer = item.referrer
+                    )
+                }
+                launch(Dispatchers.IO) {
+                    runCatching { repository.markPlayed(item.id) }
+                    if (isLive) {
+                        runCatching { repository.fetchShortEpgForChannel(item) }
+                    }
                 }
             } catch (t: Throwable) {
                 _snackbarEvents.emit(t.message ?: "Yayın açılamadı")
