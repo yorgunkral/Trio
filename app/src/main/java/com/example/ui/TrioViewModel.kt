@@ -13,12 +13,17 @@ import com.example.data.local.PlaylistEntity
 import com.example.data.local.SeriesEpisode
 import com.example.data.local.StreamItemEntity
 import com.example.data.local.StreamType
+import com.example.data.local.SyncProgress
 import com.example.data.local.UserPreferences
 import com.example.data.repository.IptvRepository
 import com.example.player.PlayerTelemetry
 import com.example.player.TrackOption
 import com.example.player.TrioPlayerEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -27,14 +32,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class TrioViewModel(
     private val repository: IptvRepository,
     val playerEngine: TrioPlayerEngine
@@ -58,14 +65,17 @@ class TrioViewModel(
     private val liveCategory = MutableStateFlow("")
     private val liveFavoritesOnly = MutableStateFlow(false)
     private val liveSearch = MutableStateFlow("")
+    private val liveLimit = MutableStateFlow(PAGE_SIZE)
 
     private val vodCategory = MutableStateFlow("")
     private val vodFavoritesOnly = MutableStateFlow(false)
     private val vodSearch = MutableStateFlow("")
+    private val vodLimit = MutableStateFlow(PAGE_SIZE)
 
     private val seriesCategory = MutableStateFlow("")
     private val seriesFavoritesOnly = MutableStateFlow(false)
     private val seriesSearch = MutableStateFlow("")
+    private val seriesLimit = MutableStateFlow(PAGE_SIZE)
 
     val selectedLiveCategory: StateFlow<String> = liveCategory.asStateFlow()
     val isLiveFavoritesOnly: StateFlow<Boolean> = liveFavoritesOnly.asStateFlow()
@@ -80,30 +90,48 @@ class TrioViewModel(
     val seriesSearchQuery: StateFlow<String> = seriesSearch.asStateFlow()
 
     val liveStreams: StateFlow<List<StreamItemEntity>> = combine(
-        activePlaylistId, liveCategory, liveFavoritesOnly, liveSearch
-    ) { pid, cat, fav, q -> FilterParams(pid, cat, fav, q) }
+        activePlaylistId,
+        liveCategory,
+        liveFavoritesOnly,
+        liveSearch.debounce(160L),
+        liveLimit
+    ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim) }
+        .distinctUntilChanged()
         .flatMapLatest { f ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.LIVE, f.category, f.favoritesOnly, f.query.trim())
+            else repository.observeStreams(f.playlistId, StreamType.LIVE, f.category, f.favoritesOnly, f.query, f.limit)
         }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val vodStreams: StateFlow<List<StreamItemEntity>> = combine(
-        activePlaylistId, vodCategory, vodFavoritesOnly, vodSearch
-    ) { pid, cat, fav, q -> FilterParams(pid, cat, fav, q) }
+        activePlaylistId,
+        vodCategory,
+        vodFavoritesOnly,
+        vodSearch.debounce(160L),
+        vodLimit
+    ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim) }
+        .distinctUntilChanged()
         .flatMapLatest { f ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.VOD, f.category, f.favoritesOnly, f.query.trim())
+            else repository.observeStreams(f.playlistId, StreamType.VOD, f.category, f.favoritesOnly, f.query, f.limit)
         }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val seriesStreams: StateFlow<List<StreamItemEntity>> = combine(
-        activePlaylistId, seriesCategory, seriesFavoritesOnly, seriesSearch
-    ) { pid, cat, fav, q -> FilterParams(pid, cat, fav, q) }
+        activePlaylistId,
+        seriesCategory,
+        seriesFavoritesOnly,
+        seriesSearch.debounce(160L),
+        seriesLimit
+    ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim) }
+        .distinctUntilChanged()
         .flatMapLatest { f ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.SERIES, f.category, f.favoritesOnly, f.query.trim())
+            else repository.observeStreams(f.playlistId, StreamType.SERIES, f.category, f.favoritesOnly, f.query, f.limit)
         }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val liveCategories: StateFlow<List<CategoryCount>> = activePlaylistId
@@ -111,6 +139,7 @@ class TrioViewModel(
             if (pid <= 0L) flowOf(emptyList())
             else repository.observeCategories(pid, StreamType.LIVE)
         }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val vodCategories: StateFlow<List<CategoryCount>> = activePlaylistId
@@ -118,6 +147,7 @@ class TrioViewModel(
             if (pid <= 0L) flowOf(emptyList())
             else repository.observeCategories(pid, StreamType.VOD)
         }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val seriesCategories: StateFlow<List<CategoryCount>> = activePlaylistId
@@ -125,18 +155,22 @@ class TrioViewModel(
             if (pid <= 0L) flowOf(emptyList())
             else repository.observeCategories(pid, StreamType.SERIES)
         }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val liveTotalCount: StateFlow<Int> = activePlaylistId
         .flatMapLatest { pid -> if (pid <= 0L) flowOf(0) else repository.observeCount(pid, StreamType.LIVE) }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val vodTotalCount: StateFlow<Int> = activePlaylistId
         .flatMapLatest { pid -> if (pid <= 0L) flowOf(0) else repository.observeCount(pid, StreamType.VOD) }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val seriesTotalCount: StateFlow<Int> = activePlaylistId
         .flatMapLatest { pid -> if (pid <= 0L) flowOf(0) else repository.observeCount(pid, StreamType.SERIES) }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val epgNowMap: StateFlow<Map<String, EpgProgramEntity>> = activePlaylistId
@@ -154,10 +188,14 @@ class TrioViewModel(
             }
             map
         }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _syncProgress = MutableStateFlow(SyncProgress())
+    val syncProgress: StateFlow<SyncProgress> = _syncProgress.asStateFlow()
 
     private val _syncError = MutableStateFlow<String?>(null)
     val syncError: StateFlow<String?> = _syncError.asStateFlow()
@@ -180,21 +218,80 @@ class TrioViewModel(
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
+    private var syncJob: Job? = null
+
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.cleanupIncompletePlaylists() }
+        }
         refreshCacheSize()
     }
 
-    fun setLiveCategory(category: String) { liveCategory.value = category }
-    fun toggleLiveFavoritesOnly() { liveFavoritesOnly.value = !liveFavoritesOnly.value }
-    fun setLiveSearch(q: String) { liveSearch.value = q }
+    fun setLiveCategory(category: String) {
+        liveCategory.value = category
+        liveLimit.value = PAGE_SIZE
+    }
 
-    fun setVodCategory(category: String) { vodCategory.value = category }
-    fun toggleVodFavoritesOnly() { vodFavoritesOnly.value = !vodFavoritesOnly.value }
-    fun setVodSearch(q: String) { vodSearch.value = q }
+    fun toggleLiveFavoritesOnly() {
+        liveFavoritesOnly.value = !liveFavoritesOnly.value
+        liveLimit.value = PAGE_SIZE
+    }
 
-    fun setSeriesCategory(category: String) { seriesCategory.value = category }
-    fun toggleSeriesFavoritesOnly() { seriesFavoritesOnly.value = !seriesFavoritesOnly.value }
-    fun setSeriesSearch(q: String) { seriesSearch.value = q }
+    fun setLiveSearch(q: String) {
+        liveSearch.value = q
+        liveLimit.value = PAGE_SIZE
+    }
+
+    fun loadMoreLive() {
+        val current = liveLimit.value
+        if (liveStreams.value.size >= current) {
+            liveLimit.value = current + PAGE_SIZE
+        }
+    }
+
+    fun setVodCategory(category: String) {
+        vodCategory.value = category
+        vodLimit.value = PAGE_SIZE
+    }
+
+    fun toggleVodFavoritesOnly() {
+        vodFavoritesOnly.value = !vodFavoritesOnly.value
+        vodLimit.value = PAGE_SIZE
+    }
+
+    fun setVodSearch(q: String) {
+        vodSearch.value = q
+        vodLimit.value = PAGE_SIZE
+    }
+
+    fun loadMoreVod() {
+        val current = vodLimit.value
+        if (vodStreams.value.size >= current) {
+            vodLimit.value = current + PAGE_SIZE
+        }
+    }
+
+    fun setSeriesCategory(category: String) {
+        seriesCategory.value = category
+        seriesLimit.value = PAGE_SIZE
+    }
+
+    fun toggleSeriesFavoritesOnly() {
+        seriesFavoritesOnly.value = !seriesFavoritesOnly.value
+        seriesLimit.value = PAGE_SIZE
+    }
+
+    fun setSeriesSearch(q: String) {
+        seriesSearch.value = q
+        seriesLimit.value = PAGE_SIZE
+    }
+
+    fun loadMoreSeries() {
+        val current = seriesLimit.value
+        if (seriesStreams.value.size >= current) {
+            seriesLimit.value = current + PAGE_SIZE
+        }
+    }
 
     fun playStreamItem(item: StreamItemEntity, isLive: Boolean) {
         viewModelScope.launch {
@@ -210,7 +307,7 @@ class TrioViewModel(
                 )
                 repository.markPlayed(item.id)
                 if (isLive) {
-                    launch { runCatching { repository.fetchShortEpgForChannel(item) } }
+                    launch(Dispatchers.IO) { runCatching { repository.fetchShortEpgForChannel(item) } }
                 }
             } catch (t: Throwable) {
                 _snackbarEvents.emit(t.message ?: "Yayın açılamadı")
@@ -226,7 +323,6 @@ class TrioViewModel(
             try {
                 val list = repository.fetchSeriesEpisodes(series)
                 if (list.isEmpty() && series.streamUrl.isNotBlank()) {
-                    // Direct M3U series item fallback
                     _selectedSeries.value = null
                     playStreamItem(series, isLive = false)
                 } else {
@@ -256,27 +352,42 @@ class TrioViewModel(
     }
 
     fun toggleFavorite(stream: StreamItemEntity) {
-        viewModelScope.launch { repository.toggleFavorite(stream) }
+        viewModelScope.launch(Dispatchers.IO) { repository.toggleFavorite(stream) }
+    }
+
+    fun cancelSync() {
+        syncJob?.cancel()
+        syncJob = null
+        _isSyncing.value = false
+        _syncProgress.value = SyncProgress()
     }
 
     fun addM3uPlaylist(name: String, url: String, onSuccess: () -> Unit) {
-        viewModelScope.launch {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
             _isSyncing.value = true
             _syncError.value = null
+            _syncProgress.value = SyncProgress(stage = "Bağlanılıyor...")
             try {
-                val playlist = repository.addAndSyncM3u(name, url)
+                val playlist = repository.addAndSyncM3u(name, url) { progress ->
+                    _syncProgress.value = progress
+                }
                 val total = playlist.liveCount + playlist.vodCount + playlist.seriesCount
                 clearFilters()
                 refreshPanelInfo()
                 if (playlist.epgUrl.isNotBlank()) {
-                    launch { runCatching { repository.syncXmltvEpg(playlist.id, playlist.epgUrl) } }
+                    launch(Dispatchers.IO) { runCatching { repository.syncXmltvEpg(playlist.id, playlist.epgUrl) } }
                 }
                 _snackbarEvents.emit("${playlist.name}: $total içerik yüklendi")
                 onSuccess()
+            } catch (ce: CancellationException) {
+                _snackbarEvents.emit("Yükleme iptal edildi")
+                throw ce
             } catch (t: Throwable) {
                 _syncError.value = t.message ?: "M3U listesi eklenemedi"
             } finally {
                 _isSyncing.value = false
+                _syncProgress.value = SyncProgress()
             }
         }
     }
@@ -288,38 +399,54 @@ class TrioViewModel(
         password: String,
         onSuccess: () -> Unit
     ) {
-        viewModelScope.launch {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
             _isSyncing.value = true
             _syncError.value = null
+            _syncProgress.value = SyncProgress(stage = "Bağlanılıyor...")
             try {
-                val playlist = repository.addAndSyncXtream(name, serverUrl, username, password)
+                val playlist = repository.addAndSyncXtream(name, serverUrl, username, password) { progress ->
+                    _syncProgress.value = progress
+                }
                 val total = playlist.liveCount + playlist.vodCount + playlist.seriesCount
                 clearFilters()
                 refreshPanelInfo()
                 _snackbarEvents.emit("${playlist.name}: $total içerik yüklendi")
                 onSuccess()
+            } catch (ce: CancellationException) {
+                _snackbarEvents.emit("Yükleme iptal edildi")
+                throw ce
             } catch (t: Throwable) {
                 _syncError.value = t.message ?: "Xtream girişi başarısız"
             } finally {
                 _isSyncing.value = false
+                _syncProgress.value = SyncProgress()
             }
         }
     }
 
     fun addStalkerPlaylist(name: String, portalUrl: String, mac: String, onSuccess: () -> Unit) {
-        viewModelScope.launch {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
             _isSyncing.value = true
             _syncError.value = null
+            _syncProgress.value = SyncProgress(stage = "Portala bağlanılıyor...")
             try {
-                val playlist = repository.addAndSyncStalker(name, portalUrl, mac)
+                val playlist = repository.addAndSyncStalker(name, portalUrl, mac) { progress ->
+                    _syncProgress.value = progress
+                }
                 clearFilters()
                 refreshPanelInfo()
                 _snackbarEvents.emit("${playlist.name}: ${playlist.liveCount} kanal yüklendi")
                 onSuccess()
+            } catch (ce: CancellationException) {
+                _snackbarEvents.emit("Yükleme iptal edildi")
+                throw ce
             } catch (t: Throwable) {
                 _syncError.value = t.message ?: "Stalker bağlantısı başarısız"
             } finally {
                 _isSyncing.value = false
+                _syncProgress.value = SyncProgress()
             }
         }
     }
@@ -334,26 +461,34 @@ class TrioViewModel(
     }
 
     fun refreshPlaylist(playlist: PlaylistEntity) {
-        viewModelScope.launch {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
             _isSyncing.value = true
             _syncError.value = null
+            _syncProgress.value = SyncProgress(stage = "Güncelleniyor...")
             try {
-                val updated = repository.refreshPlaylist(playlist.id)
+                val updated = repository.refreshPlaylist(playlist.id) { progress ->
+                    _syncProgress.value = progress
+                }
                 refreshPanelInfo()
                 _snackbarEvents.emit("${updated.name} güncellendi")
+            } catch (ce: CancellationException) {
+                _snackbarEvents.emit("Güncelleme iptal edildi")
+                throw ce
             } catch (t: Throwable) {
                 _syncError.value = t.message ?: "Liste yenilenemedi"
             } finally {
                 _isSyncing.value = false
+                _syncProgress.value = SyncProgress()
             }
         }
     }
 
     fun deletePlaylist(playlist: PlaylistEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.deletePlaylist(playlist.id)
             if (activePlaylistId.value == playlist.id) {
-                playerEngine.stop()
+                launch(Dispatchers.Main) { playerEngine.stop() }
                 _panelDetails.value = null
             }
             _snackbarEvents.emit("${playlist.name} silindi")
@@ -391,20 +526,20 @@ class TrioViewModel(
     }
 
     fun refreshPanelInfo() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val pid = activePlaylistId.value
             _panelDetails.value = if (pid > 0L) repository.getPanelDetails(pid) else null
         }
     }
 
     fun refreshCacheSize() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _cacheSize.value = repository.calculateCacheSizeMb()
         }
     }
 
     fun clearCache(doneMessage: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _cacheSize.value = repository.clearCache()
             _snackbarEvents.emit(doneMessage)
         }
@@ -414,19 +549,23 @@ class TrioViewModel(
         liveCategory.value = ""
         liveSearch.value = ""
         liveFavoritesOnly.value = false
+        liveLimit.value = PAGE_SIZE
         vodCategory.value = ""
         vodSearch.value = ""
         vodFavoritesOnly.value = false
+        vodLimit.value = PAGE_SIZE
         seriesCategory.value = ""
         seriesSearch.value = ""
         seriesFavoritesOnly.value = false
+        seriesLimit.value = PAGE_SIZE
     }
 
     private data class FilterParams(
         val playlistId: Long,
         val category: String,
         val favoritesOnly: Boolean,
-        val query: String
+        val query: String,
+        val limit: Int
     )
 
     class Factory(
@@ -437,5 +576,9 @@ class TrioViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return TrioViewModel(repository, playerEngine) as T
         }
+    }
+
+    companion object {
+        const val PAGE_SIZE = 200
     }
 }

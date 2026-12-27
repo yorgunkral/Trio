@@ -1,21 +1,27 @@
 package com.example.data.remote
 
 import android.util.Base64
+import android.util.JsonReader
+import android.util.JsonToken
 import com.example.data.local.EpgProgramEntity
 import com.example.data.local.SeriesEpisode
 import com.example.data.local.StreamItemEntity
 import com.example.data.local.StreamType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.InputStreamReader
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.coroutines.coroutineContext
 
 data class XtreamAccountInfo(
     val status: String,
@@ -36,7 +42,6 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         ) {
             cleaned = "http://$cleaned"
         }
-        // Strip trailing player_api.php or get.php if pasted by user
         cleaned = cleaned.substringBefore("/player_api.php").substringBefore("/get.php").trimEnd('/')
         return cleaned
     }
@@ -91,138 +96,271 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         )
     }
 
-    suspend fun fetchLiveStreams(
+    /**
+     * Streams Live TV JSON directly through android.util.JsonReader so even 100MB+ panels
+     * never OOM-crash or stall the device.
+     */
+    suspend fun streamLiveStreams(
         playlistId: Long,
         rawServerUrl: String,
         username: String,
         password: String,
-        favoriteRemoteIds: Set<String>
-    ): List<StreamItemEntity> {
+        favoriteRemoteIds: Set<String>,
+        batchSize: Int = 2000,
+        onProgress: (Int) -> Unit = {},
+        onBatch: suspend (List<StreamItemEntity>) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
         val base = normalizeBaseUrl(rawServerUrl)
         val u = encode(username)
         val p = encode(password)
         val categoryMap = fetchCategoryMap("$base/player_api.php?username=$u&password=$p&action=get_live_categories")
-        val body = getJsonText("$base/player_api.php?username=$u&password=$p&action=get_live_streams")
-        val arr = JSONArray(body)
-        val list = ArrayList<StreamItemEntity>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val streamId = obj.optString("stream_id", "")
-            if (streamId.isBlank()) continue
-            val catId = obj.optString("category_id", "")
-            val groupName = categoryMap[catId] ?: "Canlı TV"
-            val name = obj.optString("name", "Kanal $streamId").trim()
-            val logo = obj.optString("stream_icon", "").trim()
-            val epgId = obj.optString("epg_channel_id", "").trim()
-            // Prefer MPEG-TS for ultra-fast ExoPlayer zapping, fallback handled automatically to .m3u8
-            val url = "$base/live/$u/$p/$streamId.m3u8"
-            list.add(
-                StreamItemEntity(
-                    playlistId = playlistId,
-                    streamType = StreamType.LIVE,
-                    remoteId = streamId,
-                    name = name,
-                    groupName = groupName,
-                    streamUrl = url,
-                    logoUrl = logo,
-                    tvgId = epgId.ifEmpty { streamId },
-                    tvgName = name,
-                    containerExt = "m3u8",
-                    isFavorite = streamId in favoriteRemoteIds,
-                    orderIndex = i
-                )
-            )
+        val url = "$base/player_api.php?username=$u&password=$p&action=get_live_streams"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "TrioTV/3.2 (Android; ExoPlayer)")
+            .build()
+
+        var total = 0
+        val batch = ArrayList<StreamItemEntity>(batchSize)
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Canlı kanallar indirilemedi (HTTP ${response.code})")
+            }
+            val body = response.body ?: return@use
+            JsonReader(InputStreamReader(BufferedInputStream(body.byteStream(), 128 * 1024), Charsets.UTF_8)).use { reader ->
+                reader.isLenient = true
+                if (reader.peek() != JsonToken.BEGIN_ARRAY) return@use
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    if (total % 1000 == 0) coroutineContext.ensureActive()
+                    var streamId = ""
+                    var name = ""
+                    var catId = ""
+                    var logo = ""
+                    var epgId = ""
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "stream_id" -> streamId = readStringSafe(reader)
+                            "name" -> name = readStringSafe(reader).trim()
+                            "category_id" -> catId = readStringSafe(reader)
+                            "stream_icon" -> logo = readStringSafe(reader).trim()
+                            "epg_channel_id" -> epgId = readStringSafe(reader).trim()
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+
+                    if (streamId.isNotBlank()) {
+                        val groupName = categoryMap[catId] ?: "Canlı TV"
+                        batch.add(
+                            StreamItemEntity(
+                                playlistId = playlistId,
+                                streamType = StreamType.LIVE,
+                                remoteId = streamId,
+                                name = name.ifEmpty { "Kanal $streamId" },
+                                groupName = groupName,
+                                streamUrl = "$base/live/$u/$p/$streamId.m3u8",
+                                logoUrl = logo,
+                                tvgId = epgId.ifEmpty { streamId },
+                                tvgName = name,
+                                containerExt = "m3u8",
+                                isFavorite = streamId in favoriteRemoteIds,
+                                orderIndex = total++
+                            )
+                        )
+                        if (batch.size >= batchSize) {
+                            onBatch(batch)
+                            batch.clear()
+                            onProgress(total)
+                        }
+                    }
+                }
+                reader.endArray()
+            }
         }
-        return list
+        if (batch.isNotEmpty()) {
+            onBatch(batch)
+            batch.clear()
+        }
+        onProgress(total)
+        total
     }
 
-    suspend fun fetchVodStreams(
+    suspend fun streamVodStreams(
         playlistId: Long,
         rawServerUrl: String,
         username: String,
         password: String,
-        favoriteRemoteIds: Set<String>
-    ): List<StreamItemEntity> {
+        favoriteRemoteIds: Set<String>,
+        batchSize: Int = 2000,
+        onProgress: (Int) -> Unit = {},
+        onBatch: suspend (List<StreamItemEntity>) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
         val base = normalizeBaseUrl(rawServerUrl)
         val u = encode(username)
         val p = encode(password)
         val categoryMap = fetchCategoryMap("$base/player_api.php?username=$u&password=$p&action=get_vod_categories")
-        val body = getJsonText("$base/player_api.php?username=$u&password=$p&action=get_vod_streams")
-        val arr = JSONArray(body)
-        val list = ArrayList<StreamItemEntity>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val streamId = obj.optString("stream_id", "")
-            if (streamId.isBlank()) continue
-            val catId = obj.optString("category_id", "")
-            val groupName = categoryMap[catId] ?: "Filmler"
-            val ext = obj.optString("container_extension", "mp4").ifBlank { "mp4" }
-            val name = obj.optString("name", "Film $streamId").trim()
-            val logo = obj.optString("stream_icon", "").trim()
-            val rating = obj.optString("rating", "").takeIf { it != "0" && it != "null" }.orEmpty()
-            val url = "$base/movie/$u/$p/$streamId.$ext"
-            list.add(
-                StreamItemEntity(
-                    playlistId = playlistId,
-                    streamType = StreamType.VOD,
-                    remoteId = streamId,
-                    name = name,
-                    groupName = groupName,
-                    streamUrl = url,
-                    logoUrl = logo,
-                    containerExt = ext,
-                    rating = rating,
-                    isFavorite = streamId in favoriteRemoteIds,
-                    orderIndex = i
-                )
-            )
+        val url = "$base/player_api.php?username=$u&password=$p&action=get_vod_streams"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "TrioTV/3.2 (Android; ExoPlayer)")
+            .build()
+
+        var total = 0
+        val batch = ArrayList<StreamItemEntity>(batchSize)
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use
+            val body = response.body ?: return@use
+            JsonReader(InputStreamReader(BufferedInputStream(body.byteStream(), 128 * 1024), Charsets.UTF_8)).use { reader ->
+                reader.isLenient = true
+                if (reader.peek() != JsonToken.BEGIN_ARRAY) return@use
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    if (total % 1000 == 0) coroutineContext.ensureActive()
+                    var streamId = ""
+                    var name = ""
+                    var catId = ""
+                    var logo = ""
+                    var ext = "mp4"
+                    var rating = ""
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "stream_id" -> streamId = readStringSafe(reader)
+                            "name" -> name = readStringSafe(reader).trim()
+                            "category_id" -> catId = readStringSafe(reader)
+                            "stream_icon" -> logo = readStringSafe(reader).trim()
+                            "container_extension" -> ext = readStringSafe(reader).ifBlank { "mp4" }
+                            "rating" -> rating = readStringSafe(reader).takeIf { it != "0" && it != "null" }.orEmpty()
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+
+                    if (streamId.isNotBlank()) {
+                        batch.add(
+                            StreamItemEntity(
+                                playlistId = playlistId,
+                                streamType = StreamType.VOD,
+                                remoteId = streamId,
+                                name = name.ifEmpty { "Film $streamId" },
+                                groupName = categoryMap[catId] ?: "Filmler",
+                                streamUrl = "$base/movie/$u/$p/$streamId.$ext",
+                                logoUrl = logo,
+                                containerExt = ext,
+                                rating = rating,
+                                isFavorite = streamId in favoriteRemoteIds,
+                                orderIndex = total++
+                            )
+                        )
+                        if (batch.size >= batchSize) {
+                            onBatch(batch)
+                            batch.clear()
+                            onProgress(total)
+                        }
+                    }
+                }
+                reader.endArray()
+            }
         }
-        return list
+        if (batch.isNotEmpty()) {
+            onBatch(batch)
+            batch.clear()
+        }
+        onProgress(total)
+        total
     }
 
-    suspend fun fetchSeries(
+    suspend fun streamSeries(
         playlistId: Long,
         rawServerUrl: String,
         username: String,
         password: String,
-        favoriteRemoteIds: Set<String>
-    ): List<StreamItemEntity> {
+        favoriteRemoteIds: Set<String>,
+        batchSize: Int = 2000,
+        onProgress: (Int) -> Unit = {},
+        onBatch: suspend (List<StreamItemEntity>) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
         val base = normalizeBaseUrl(rawServerUrl)
         val u = encode(username)
         val p = encode(password)
         val categoryMap = fetchCategoryMap("$base/player_api.php?username=$u&password=$p&action=get_series_categories")
-        val body = getJsonText("$base/player_api.php?username=$u&password=$p&action=get_series")
-        val arr = JSONArray(body)
-        val list = ArrayList<StreamItemEntity>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val seriesId = obj.optString("series_id", "")
-            if (seriesId.isBlank()) continue
-            val catId = obj.optString("category_id", "")
-            val groupName = categoryMap[catId] ?: "Diziler"
-            val name = obj.optString("name", "Dizi $seriesId").trim()
-            val cover = obj.optString("cover", "").trim()
-            val rating = obj.optString("rating", "").takeIf { it != "0" && it != "null" }.orEmpty()
-            val year = obj.optString("releaseDate", "").take(4)
-            val plot = obj.optString("plot", "").trim()
-            list.add(
-                StreamItemEntity(
-                    playlistId = playlistId,
-                    streamType = StreamType.SERIES,
-                    remoteId = seriesId,
-                    name = name,
-                    groupName = groupName,
-                    streamUrl = "", // Episodes resolved on demand via get_series_info
-                    logoUrl = cover,
-                    rating = rating,
-                    year = year,
-                    plot = plot,
-                    isFavorite = seriesId in favoriteRemoteIds,
-                    orderIndex = i
-                )
-            )
+        val url = "$base/player_api.php?username=$u&password=$p&action=get_series"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "TrioTV/3.2 (Android; ExoPlayer)")
+            .build()
+
+        var total = 0
+        val batch = ArrayList<StreamItemEntity>(batchSize)
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use
+            val body = response.body ?: return@use
+            JsonReader(InputStreamReader(BufferedInputStream(body.byteStream(), 128 * 1024), Charsets.UTF_8)).use { reader ->
+                reader.isLenient = true
+                if (reader.peek() != JsonToken.BEGIN_ARRAY) return@use
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    if (total % 1000 == 0) coroutineContext.ensureActive()
+                    var seriesId = ""
+                    var name = ""
+                    var catId = ""
+                    var cover = ""
+                    var rating = ""
+                    var year = ""
+                    var plot = ""
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "series_id" -> seriesId = readStringSafe(reader)
+                            "name" -> name = readStringSafe(reader).trim()
+                            "category_id" -> catId = readStringSafe(reader)
+                            "cover" -> cover = readStringSafe(reader).trim()
+                            "rating" -> rating = readStringSafe(reader).takeIf { it != "0" && it != "null" }.orEmpty()
+                            "releaseDate" -> year = readStringSafe(reader).take(4)
+                            "plot" -> plot = readStringSafe(reader).trim()
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+
+                    if (seriesId.isNotBlank()) {
+                        batch.add(
+                            StreamItemEntity(
+                                playlistId = playlistId,
+                                streamType = StreamType.SERIES,
+                                remoteId = seriesId,
+                                name = name.ifEmpty { "Dizi $seriesId" },
+                                groupName = categoryMap[catId] ?: "Diziler",
+                                streamUrl = "",
+                                logoUrl = cover,
+                                rating = rating,
+                                year = year,
+                                plot = plot,
+                                isFavorite = seriesId in favoriteRemoteIds,
+                                orderIndex = total++
+                            )
+                        )
+                        if (batch.size >= batchSize) {
+                            onBatch(batch)
+                            batch.clear()
+                            onProgress(total)
+                        }
+                    }
+                }
+                reader.endArray()
+            }
         }
-        return list
+        if (batch.isNotEmpty()) {
+            onBatch(batch)
+            batch.clear()
+        }
+        onProgress(total)
+        total
     }
 
     suspend fun fetchSeriesEpisodes(
@@ -315,6 +453,19 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             }
         }
         return list
+    }
+
+    private fun readStringSafe(reader: JsonReader): String = when (reader.peek()) {
+        JsonToken.NULL -> {
+            reader.nextNull()
+            ""
+        }
+        JsonToken.STRING, JsonToken.NUMBER -> reader.nextString()
+        JsonToken.BOOLEAN -> reader.nextBoolean().toString()
+        else -> {
+            reader.skipValue()
+            ""
+        }
     }
 
     private suspend fun fetchCategoryMap(url: String): Map<String, String> {

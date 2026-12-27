@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface PlaylistDao {
-    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    @Query("SELECT * FROM playlists WHERE isReady = 1 ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<PlaylistEntity>>
 
     @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
@@ -26,10 +26,17 @@ interface PlaylistDao {
 
     @Query("DELETE FROM playlists WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM playlists WHERE isReady = 0")
+    suspend fun deleteIncomplete()
 }
 
 @Dao
 interface StreamDao {
+    /**
+     * Fast paginated SQLite query: UI loads smoothly in pages without pulling 200k rows into RAM.
+     * NO download or storage limit — 100% of playlist items live in indexed SQLite!
+     */
     @Query(
         """
         SELECT * FROM streams
@@ -39,14 +46,16 @@ interface StreamDao {
           AND (:favoritesOnly = 0 OR isFavorite = 1)
           AND (:query = '' OR name LIKE '%' || :query || '%' OR groupName LIKE '%' || :query || '%')
         ORDER BY orderIndex ASC, id ASC
+        LIMIT :limit
         """
     )
-    fun observeFiltered(
+    fun observeFilteredLimited(
         playlistId: Long,
         streamType: StreamType,
         category: String,
         favoritesOnly: Boolean,
-        query: String
+        query: String,
+        limit: Int
     ): Flow<List<StreamItemEntity>>
 
     @Query(
@@ -72,9 +81,6 @@ interface StreamDao {
     @Query("SELECT streamUrl FROM streams WHERE playlistId = :playlistId AND isFavorite = 1")
     suspend fun getFavoriteUrls(playlistId: Long): List<String>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(items: List<StreamItemEntity>)
-
     @Query("UPDATE streams SET isFavorite = :isFavorite WHERE id = :id")
     suspend fun setFavorite(id: Long, isFavorite: Boolean)
 
@@ -96,6 +102,7 @@ interface EpgDao {
         WHERE playlistId = :playlistId
           AND endMillis > :nowMillis
         ORDER BY startMillis ASC
+        LIMIT 2000
         """
     )
     fun observeUpcoming(playlistId: Long, nowMillis: Long): Flow<List<EpgProgramEntity>>

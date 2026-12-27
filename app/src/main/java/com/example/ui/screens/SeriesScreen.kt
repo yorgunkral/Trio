@@ -20,7 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -88,6 +88,7 @@ fun SeriesScreen(
     onEpisodeClick: (StreamItemEntity, SeriesEpisode) -> Unit,
     onToggleFavorite: (StreamItemEntity) -> Unit,
     onAddPlaylistClick: () -> Unit,
+    onLoadMore: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalTrioAccent.current
@@ -209,7 +210,12 @@ fun SeriesScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(seriesList, key = { it.id }) { item ->
+                itemsIndexed(seriesList, key = { _, s -> s.id }) { index, item ->
+                    if (index >= seriesList.size - 20 && seriesList.size < totalCount) {
+                        androidx.compose.runtime.LaunchedEffect(seriesList.size) {
+                            onLoadMore()
+                        }
+                    }
                     PosterItemCard(
                         item = item,
                         onClick = { onSeriesClick(item) },

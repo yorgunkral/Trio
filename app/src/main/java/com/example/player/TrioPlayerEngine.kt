@@ -130,20 +130,36 @@ class TrioPlayerEngine(
     private var triedFallbackUrl: Boolean = false
     private var retryCount: Int = 0
 
+    private var isProgressRunning = false
+
     private val progressRunnable = object : Runnable {
         override fun run() {
+            if (!exoPlayer.isPlaying && exoPlayer.playbackState != Player.STATE_BUFFERING) {
+                isProgressRunning = false
+                return
+            }
             val dur = exoPlayer.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-            _telemetry.update {
-                it.copy(
-                    positionMs = pos,
-                    durationMs = dur,
-                    bufferedPositionMs = buf,
-                    isLive = it.isLive || exoPlayer.isCurrentMediaItemLive
-                )
+            val cur = _telemetry.value
+            if (cur.positionMs != pos || cur.durationMs != dur || cur.bufferedPositionMs != buf) {
+                _telemetry.update {
+                    it.copy(
+                        positionMs = pos,
+                        durationMs = dur,
+                        bufferedPositionMs = buf,
+                        isLive = it.isLive || exoPlayer.isCurrentMediaItemLive
+                    )
+                }
             }
-            mainHandler.postDelayed(this, 500L)
+            mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun ensureProgressLoop() {
+        if (!isProgressRunning) {
+            isProgressRunning = true
+            mainHandler.post(progressRunnable)
         }
     }
 
@@ -154,6 +170,9 @@ class TrioPlayerEngine(
                 val playing = exoPlayer.isPlaying
                 if (playbackState == Player.STATE_READY) {
                     retryCount = 0
+                }
+                if (playing || buffering) {
+                    ensureProgressLoop()
                 }
                 _telemetry.update {
                     it.copy(
@@ -166,6 +185,7 @@ class TrioPlayerEngine(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) ensureProgressLoop()
                 _telemetry.update { it.copy(isPlaying = isPlaying) }
             }
 
@@ -223,7 +243,6 @@ class TrioPlayerEngine(
                 }
             }
         })
-        mainHandler.post(progressRunnable)
     }
 
     fun playStream(

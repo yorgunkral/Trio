@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -80,6 +80,7 @@ fun VodScreen(
     onMovieClick: (StreamItemEntity) -> Unit,
     onToggleFavorite: (StreamItemEntity) -> Unit,
     onAddPlaylistClick: () -> Unit,
+    onLoadMore: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalTrioAccent.current
@@ -202,7 +203,12 @@ fun VodScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(movies, key = { it.id }) { movie ->
+                itemsIndexed(movies, key = { _, m -> m.id }) { index, movie ->
+                    if (index >= movies.size - 20 && movies.size < totalCount) {
+                        androidx.compose.runtime.LaunchedEffect(movies.size) {
+                            onLoadMore()
+                        }
+                    }
                     PosterItemCard(
                         item = movie,
                         onClick = { onMovieClick(movie) },

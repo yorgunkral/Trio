@@ -12,11 +12,13 @@ import java.util.concurrent.TimeUnit
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
+    // Fast streaming HTTP client — NO total callTimeout limit so huge M3U/Xtream lists finish cleanly
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
@@ -27,6 +29,7 @@ class AppContainer(context: Context) {
 
     val repository: IptvRepository = IptvRepository(
         context = appContext,
+        database = database,
         playlistDao = database.playlistDao(),
         streamDao = database.streamDao(),
         epgDao = database.epgDao(),

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistType
+import com.example.data.local.SyncProgress
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.LiveRed
 import com.example.ui.theme.LocalTrioAccent
@@ -74,10 +75,12 @@ fun PlaylistLoginScreen(
     playlists: List<PlaylistEntity>,
     activePlaylistId: Long,
     isSyncing: Boolean,
+    syncProgress: SyncProgress,
     errorMessage: String?,
     onSubmitM3u: (name: String, url: String) -> Unit,
     onSubmitXtream: (name: String, serverUrl: String, username: String, password: String) -> Unit,
     onSubmitStalker: (name: String, portalUrl: String, mac: String) -> Unit,
+    onCancelSync: () -> Unit,
     onActivatePlaylist: (PlaylistEntity) -> Unit,
     onRefreshPlaylist: (PlaylistEntity) -> Unit,
     onDeletePlaylist: (PlaylistEntity) -> Unit,
@@ -370,18 +373,26 @@ fun PlaylistLoginScreen(
                 contentAlignment = Alignment.Center
             ) {
                 if (isSyncing) {
+                    val mbText = if (syncProgress.bytesRead > 0L) {
+                        String.format(Locale.US, " · %.1f MB", syncProgress.bytesRead / (1024.0 * 1024.0))
+                    } else ""
+                    val countText = if (syncProgress.itemsParsed > 0) {
+                        " · ${syncProgress.itemsParsed} kanal"
+                    } else ""
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(
                             color = accent.onPrimary,
                             strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = strings.syncingPlaylist,
+                            text = "${syncProgress.stage.ifEmpty { strings.syncingPlaylist }}$mbText$countText",
                             color = accent.onPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 } else {
@@ -390,6 +401,28 @@ fun PlaylistLoginScreen(
                         color = accent.onPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            if (isSyncing) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianElevated)
+                        .border(1.dp, ObsidianBorder, RoundedCornerShape(12.dp))
+                        .clickable { onCancelSync() }
+                        .testTag("cancel_sync_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = strings.cancel,
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }

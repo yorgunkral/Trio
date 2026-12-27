@@ -37,14 +37,15 @@ data class PlaylistEntity(
     val panelActiveCons: String = "",
     val panelMaxCons: String = "",
     val panelServerUrl: String = "",
-    val panelTimezone: String = ""
+    val panelTimezone: String = "",
+    val isReady: Boolean = false
 )
 
 @Entity(
     tableName = "streams",
     indices = [
-        Index(value = ["playlistId", "streamType"]),
-        Index(value = ["playlistId", "streamType", "groupName"]),
+        Index(value = ["playlistId", "streamType", "orderIndex"]),
+        Index(value = ["playlistId", "streamType", "groupName", "orderIndex"]),
         Index(value = ["playlistId", "isFavorite"]),
         Index(value = ["playlistId", "tvgId"])
     ]
@@ -118,4 +119,10 @@ data class PanelDetails(
     val vodCount: Int,
     val seriesCount: Int,
     val lastSyncedAt: Long
+)
+
+data class SyncProgress(
+    val bytesRead: Long = 0L,
+    val itemsParsed: Int = 0,
+    val stage: String = ""
 )

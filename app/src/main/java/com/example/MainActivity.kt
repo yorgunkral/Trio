@@ -147,6 +147,7 @@ private fun TrioTvRoot(
     val seriesQuery by viewModel.seriesSearchQuery.collectAsStateWithLifecycle()
     val epgNowMap by viewModel.epgNowMap.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val syncProgress by viewModel.syncProgress.collectAsStateWithLifecycle()
     val syncError by viewModel.syncError.collectAsStateWithLifecycle()
     val cacheSize by viewModel.cacheSize.collectAsStateWithLifecycle()
     val panelDetails by viewModel.panelDetails.collectAsStateWithLifecycle()
@@ -239,6 +240,7 @@ private fun TrioTvRoot(
                         playlists = playlists,
                         activePlaylistId = activePlaylistId,
                         isSyncing = isSyncing,
+                        syncProgress = syncProgress,
                         errorMessage = syncError,
                         onSubmitM3u = { name, url ->
                             viewModel.addM3uPlaylist(name, url) {
@@ -258,6 +260,7 @@ private fun TrioTvRoot(
                                 selectedTab = MainTab.LIVE
                             }
                         },
+                        onCancelSync = { viewModel.cancelSync() },
                         onActivatePlaylist = { playlist ->
                             viewModel.activatePlaylist(playlist) {
                                 showLoginScreen = false
@@ -324,7 +327,8 @@ private fun TrioTvRoot(
                             onAddPlaylistClick = {
                                 viewModel.clearSyncError()
                                 showLoginScreen = true
-                            }
+                            },
+                            onLoadMore = { viewModel.loadMoreLive() }
                         )
 
                         MainTab.VOD -> VodScreen(
@@ -346,7 +350,8 @@ private fun TrioTvRoot(
                             onAddPlaylistClick = {
                                 viewModel.clearSyncError()
                                 showLoginScreen = true
-                            }
+                            },
+                            onLoadMore = { viewModel.loadMoreVod() }
                         )
 
                         MainTab.SERIES -> SeriesScreen(
@@ -373,7 +378,8 @@ private fun TrioTvRoot(
                             onAddPlaylistClick = {
                                 viewModel.clearSyncError()
                                 showLoginScreen = true
-                            }
+                            },
+                            onLoadMore = { viewModel.loadMoreSeries() }
                         )
 
                         MainTab.SETTINGS -> SettingsScreen(

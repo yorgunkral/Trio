@@ -2,6 +2,9 @@ package com.example.data.repository
 
 import android.content.Context
 import coil.Coil
+import com.example.data.local.AccentTheme
+import com.example.data.local.AppLanguage
+import com.example.data.local.AspectRatioMode
 import com.example.data.local.CategoryCount
 import com.example.data.local.EpgDao
 import com.example.data.local.EpgProgramEntity
@@ -14,22 +17,25 @@ import com.example.data.local.SeriesEpisode
 import com.example.data.local.StreamDao
 import com.example.data.local.StreamItemEntity
 import com.example.data.local.StreamType
+import com.example.data.local.SyncProgress
+import com.example.data.local.TrioDatabase
 import com.example.data.local.UserPreferences
 import com.example.data.remote.M3uParser
 import com.example.data.remote.StalkerClient
 import com.example.data.remote.XmltvParser
 import com.example.data.remote.XtreamClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import java.io.InputStreamReader
 import java.util.Locale
 
 class IptvRepository(
     private val context: Context,
+    private val database: TrioDatabase,
     private val playlistDao: PlaylistDao,
     private val streamDao: StreamDao,
     private val epgDao: EpgDao,
@@ -42,20 +48,20 @@ class IptvRepository(
     val preferencesFlow: Flow<UserPreferences> = prefs.preferencesFlow
     val playlistsFlow: Flow<List<PlaylistEntity>> = playlistDao.observeAll()
 
-    fun observePlaylist(id: Long): Flow<PlaylistEntity?> = playlistDao.observeById(id)
-
     fun observeStreams(
         playlistId: Long,
         streamType: StreamType,
         category: String,
         favoritesOnly: Boolean,
-        query: String
-    ): Flow<List<StreamItemEntity>> = streamDao.observeFiltered(
+        query: String,
+        limit: Int
+    ): Flow<List<StreamItemEntity>> = streamDao.observeFilteredLimited(
         playlistId = playlistId,
         streamType = streamType,
         category = category,
         favoritesOnly = favoritesOnly,
-        query = query
+        query = query,
+        limit = limit
     )
 
     fun observeCategories(playlistId: Long, streamType: StreamType): Flow<List<CategoryCount>> =
@@ -67,17 +73,14 @@ class IptvRepository(
     fun observeUpcomingEpg(playlistId: Long): Flow<List<EpgProgramEntity>> =
         epgDao.observeUpcoming(playlistId, System.currentTimeMillis() - 3 * 60_000L)
 
-    suspend fun getStreamById(id: Long): StreamItemEntity? = streamDao.getById(id)
+    suspend fun cleanupIncompletePlaylists() = withContext(Dispatchers.IO) {
+        playlistDao.deleteIncomplete()
+    }
 
     suspend fun setActivePlaylistId(id: Long) = prefs.setActivePlaylistId(id)
-
-    suspend fun setLastLiveStreamId(id: Long) = prefs.setLastLiveStreamId(id)
-
-    suspend fun setLanguage(lang: com.example.data.local.AppLanguage) = prefs.setLanguage(lang)
-
-    suspend fun setAspectRatio(mode: com.example.data.local.AspectRatioMode) = prefs.setAspectRatio(mode)
-
-    suspend fun setAccentTheme(theme: com.example.data.local.AccentTheme) = prefs.setAccentTheme(theme)
+    suspend fun setLanguage(lang: AppLanguage) = prefs.setLanguage(lang)
+    suspend fun setAspectRatio(mode: AspectRatioMode) = prefs.setAspectRatio(mode)
+    suspend fun setAccentTheme(theme: AccentTheme) = prefs.setAccentTheme(theme)
 
     suspend fun toggleFavorite(stream: StreamItemEntity) {
         streamDao.setFavorite(stream.id, !stream.isFavorite)
@@ -88,20 +91,32 @@ class IptvRepository(
         prefs.setLastLiveStreamId(streamId)
     }
 
-    suspend fun addAndSyncM3u(name: String, rawUrl: String): PlaylistEntity = withContext(Dispatchers.IO) {
+    suspend fun addAndSyncM3u(
+        name: String,
+        rawUrl: String,
+        onProgress: (SyncProgress) -> Unit = {}
+    ): PlaylistEntity = withContext(Dispatchers.IO) {
         val url = normalizeUrl(rawUrl)
+        // Insert with isReady = false so Room observers stay completely silent until sync finishes
         val playlistId = playlistDao.insert(
             PlaylistEntity(
                 name = name.trim().ifEmpty { "M3U Listesi" },
                 type = PlaylistType.M3U,
-                url = url
+                url = url,
+                isReady = false
             )
         )
         try {
-            val synced = syncM3uInternal(playlistId, url)
+            val synced = syncM3uInternal(playlistId, url, onProgress)
             prefs.setActivePlaylistId(playlistId)
+            database.notifyStreamsChanged()
             synced
+        } catch (ce: CancellationException) {
+            streamDao.deleteByPlaylist(playlistId)
+            playlistDao.deleteById(playlistId)
+            throw ce
         } catch (t: Throwable) {
+            streamDao.deleteByPlaylist(playlistId)
             playlistDao.deleteById(playlistId)
             throw t
         }
@@ -111,9 +126,11 @@ class IptvRepository(
         name: String,
         serverUrl: String,
         username: String,
-        password: String
+        password: String,
+        onProgress: (SyncProgress) -> Unit = {}
     ): PlaylistEntity = withContext(Dispatchers.IO) {
         val baseUrl = normalizeUrl(serverUrl)
+        onProgress(SyncProgress(stage = "Hesap doğrulanıyor..."))
         val account = xtreamClient.authenticate(baseUrl, username, password)
         val playlistId = playlistDao.insert(
             PlaylistEntity(
@@ -128,14 +145,21 @@ class IptvRepository(
                 panelActiveCons = account.activeCons,
                 panelMaxCons = account.maxCons,
                 panelServerUrl = account.serverUrl,
-                panelTimezone = account.timezone
+                panelTimezone = account.timezone,
+                isReady = false
             )
         )
         try {
-            val synced = syncXtreamInternal(playlistId, account.serverUrl, username.trim(), password.trim())
+            val synced = syncXtreamInternal(playlistId, account.serverUrl, username.trim(), password.trim(), onProgress)
             prefs.setActivePlaylistId(playlistId)
+            database.notifyStreamsChanged()
             synced
+        } catch (ce: CancellationException) {
+            streamDao.deleteByPlaylist(playlistId)
+            playlistDao.deleteById(playlistId)
+            throw ce
         } catch (t: Throwable) {
+            streamDao.deleteByPlaylist(playlistId)
             playlistDao.deleteById(playlistId)
             throw t
         }
@@ -144,9 +168,11 @@ class IptvRepository(
     suspend fun addAndSyncStalker(
         name: String,
         portalUrl: String,
-        macAddress: String
+        macAddress: String,
+        onProgress: (SyncProgress) -> Unit = {}
     ): PlaylistEntity = withContext(Dispatchers.IO) {
         val normalizedUrl = normalizeUrl(portalUrl)
+        onProgress(SyncProgress(stage = "Portala bağlanılıyor..."))
         val session = stalkerClient.handshake(normalizedUrl, macAddress)
         val playlistId = playlistDao.insert(
             PlaylistEntity(
@@ -155,35 +181,48 @@ class IptvRepository(
                 url = session.serverUrl,
                 macAddress = session.macAddress,
                 panelStatus = "Active",
-                panelServerUrl = session.serverUrl
+                panelServerUrl = session.serverUrl,
+                isReady = false
             )
         )
         try {
+            onProgress(SyncProgress(stage = "Kanallar indiriliyor..."))
             val channels = stalkerClient.fetchLiveChannels(playlistId, session, emptySet())
             if (channels.isEmpty()) {
                 throw IllegalStateException("Portalda aktif kanal bulunamadı")
             }
             streamDao.deleteByPlaylist(playlistId)
-            channels.chunked(500).forEach { streamDao.insertAll(it) }
+            database.bulkInsertStreams(channels)
             val updated = playlistDao.getById(playlistId)!!.copy(
                 liveCount = channels.size,
-                lastSyncedAt = System.currentTimeMillis()
+                lastSyncedAt = System.currentTimeMillis(),
+                isReady = true
             )
             playlistDao.update(updated)
             prefs.setActivePlaylistId(playlistId)
+            database.notifyStreamsChanged()
             updated
+        } catch (ce: CancellationException) {
+            streamDao.deleteByPlaylist(playlistId)
+            playlistDao.deleteById(playlistId)
+            throw ce
         } catch (t: Throwable) {
+            streamDao.deleteByPlaylist(playlistId)
             playlistDao.deleteById(playlistId)
             throw t
         }
     }
 
-    suspend fun refreshPlaylist(playlistId: Long): PlaylistEntity = withContext(Dispatchers.IO) {
+    suspend fun refreshPlaylist(
+        playlistId: Long,
+        onProgress: (SyncProgress) -> Unit = {}
+    ): PlaylistEntity = withContext(Dispatchers.IO) {
         val playlist = playlistDao.getById(playlistId)
             ?: throw IllegalStateException("Liste bulunamadı")
-        when (playlist.type) {
-            PlaylistType.M3U -> syncM3uInternal(playlist.id, playlist.url)
+        val updated = when (playlist.type) {
+            PlaylistType.M3U -> syncM3uInternal(playlist.id, playlist.url, onProgress)
             PlaylistType.XTREAM -> {
+                onProgress(SyncProgress(stage = "Hesap doğrulanıyor..."))
                 val account = xtreamClient.authenticate(playlist.url, playlist.username, playlist.password)
                 playlistDao.update(
                     playlist.copy(
@@ -196,22 +235,25 @@ class IptvRepository(
                         epgUrl = account.epgUrl
                     )
                 )
-                syncXtreamInternal(playlist.id, account.serverUrl, playlist.username, playlist.password)
+                syncXtreamInternal(playlist.id, account.serverUrl, playlist.username, playlist.password, onProgress)
             }
             PlaylistType.STALKER -> {
                 val favs = streamDao.getFavoriteRemoteIds(playlist.id, StreamType.LIVE).toSet()
                 val session = stalkerClient.handshake(playlist.url, playlist.macAddress)
                 val channels = stalkerClient.fetchLiveChannels(playlist.id, session, favs)
                 streamDao.deleteByPlaylistAndType(playlist.id, StreamType.LIVE)
-                channels.chunked(500).forEach { streamDao.insertAll(it) }
-                val updated = playlistDao.getById(playlist.id)!!.copy(
+                database.bulkInsertStreams(channels)
+                val done = playlistDao.getById(playlist.id)!!.copy(
                     liveCount = channels.size,
-                    lastSyncedAt = System.currentTimeMillis()
+                    lastSyncedAt = System.currentTimeMillis(),
+                    isReady = true
                 )
-                playlistDao.update(updated)
-                updated
+                playlistDao.update(done)
+                done
             }
         }
+        database.notifyStreamsChanged()
+        updated
     }
 
     suspend fun deletePlaylist(playlistId: Long) = withContext(Dispatchers.IO) {
@@ -312,11 +354,18 @@ class IptvRepository(
         calculateCacheSizeMb()
     }
 
-    private suspend fun syncM3uInternal(playlistId: Long, url: String): PlaylistEntity {
+    private suspend fun syncM3uInternal(
+        playlistId: Long,
+        url: String,
+        onProgress: (SyncProgress) -> Unit
+    ): PlaylistEntity {
         val favUrls = streamDao.getFavoriteUrls(playlistId).toSet()
+        onProgress(SyncProgress(stage = "Bağlanılıyor..."))
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "TrioTV/3.2 (Android; ExoPlayer)")
+            .header("Accept", "*/*")
+            .header("Cache-Control", "no-cache")
             .build()
 
         val result = httpClient.newCall(request).execute().use { response ->
@@ -325,16 +374,18 @@ class IptvRepository(
             }
             val body = response.body ?: throw IllegalStateException("Boş yanıt alındı")
             streamDao.deleteByPlaylist(playlistId)
-            InputStreamReader(body.byteStream(), Charsets.UTF_8).use { reader ->
-                M3uParser.parseStreaming(
-                    reader = reader,
-                    playlistId = playlistId,
-                    favoriteUrls = favUrls,
-                    batchSize = 500
-                ) { batch ->
-                    streamDao.insertAll(batch)
+            M3uParser.parseStreaming(
+                inputStream = body.byteStream(),
+                playlistId = playlistId,
+                favoriteUrls = favUrls,
+                batchSize = 2500,
+                onProgress = { bytes, count ->
+                    onProgress(SyncProgress(bytesRead = bytes, itemsParsed = count, stage = "İndiriliyor..."))
+                },
+                onBatch = { batch ->
+                    database.bulkInsertStreams(batch)
                 }
-            }
+            )
         }
 
         if (result.liveCount + result.vodCount + result.seriesCount == 0) {
@@ -347,7 +398,8 @@ class IptvRepository(
             vodCount = result.vodCount,
             seriesCount = result.seriesCount,
             lastSyncedAt = System.currentTimeMillis(),
-            panelStatus = "Active"
+            panelStatus = "Active",
+            isReady = true
         )
         playlistDao.update(updated)
         return updated
@@ -357,30 +409,56 @@ class IptvRepository(
         playlistId: Long,
         baseUrl: String,
         username: String,
-        password: String
+        password: String,
+        onProgress: (SyncProgress) -> Unit
     ): PlaylistEntity {
         val favLive = streamDao.getFavoriteRemoteIds(playlistId, StreamType.LIVE).toSet()
         val favVod = streamDao.getFavoriteRemoteIds(playlistId, StreamType.VOD).toSet()
         val favSeries = streamDao.getFavoriteRemoteIds(playlistId, StreamType.SERIES).toSet()
 
-        val liveList = xtreamClient.fetchLiveStreams(playlistId, baseUrl, username, password, favLive)
-        val vodList = runCatching {
-            xtreamClient.fetchVodStreams(playlistId, baseUrl, username, password, favVod)
-        }.getOrDefault(emptyList())
-        val seriesList = runCatching {
-            xtreamClient.fetchSeries(playlistId, baseUrl, username, password, favSeries)
-        }.getOrDefault(emptyList())
-
         streamDao.deleteByPlaylist(playlistId)
-        liveList.chunked(500).forEach { streamDao.insertAll(it) }
-        vodList.chunked(500).forEach { streamDao.insertAll(it) }
-        seriesList.chunked(500).forEach { streamDao.insertAll(it) }
+
+        var totalSoFar = 0
+        onProgress(SyncProgress(itemsParsed = 0, stage = "Canlı kanallar indiriliyor..."))
+        val liveCount = xtreamClient.streamLiveStreams(
+            playlistId, baseUrl, username, password, favLive,
+            batchSize = 2500,
+            onProgress = { c -> onProgress(SyncProgress(itemsParsed = c, stage = "Canlı kanallar...")) },
+            onBatch = { batch -> database.bulkInsertStreams(batch) }
+        )
+        totalSoFar += liveCount
+
+        onProgress(SyncProgress(itemsParsed = totalSoFar, stage = "Filmler indiriliyor..."))
+        val vodCount = runCatching {
+            xtreamClient.streamVodStreams(
+                playlistId, baseUrl, username, password, favVod,
+                batchSize = 2500,
+                onProgress = { c -> onProgress(SyncProgress(itemsParsed = totalSoFar + c, stage = "Filmler...")) },
+                onBatch = { batch -> database.bulkInsertStreams(batch) }
+            )
+        }.getOrDefault(0)
+        totalSoFar += vodCount
+
+        onProgress(SyncProgress(itemsParsed = totalSoFar, stage = "Diziler indiriliyor..."))
+        val seriesCount = runCatching {
+            xtreamClient.streamSeries(
+                playlistId, baseUrl, username, password, favSeries,
+                batchSize = 2500,
+                onProgress = { c -> onProgress(SyncProgress(itemsParsed = totalSoFar + c, stage = "Diziler...")) },
+                onBatch = { batch -> database.bulkInsertStreams(batch) }
+            )
+        }.getOrDefault(0)
+
+        if (liveCount + vodCount + seriesCount == 0) {
+            throw IllegalStateException("Sunucuda oynatılabilir yayın bulunamadı")
+        }
 
         val updated = playlistDao.getById(playlistId)!!.copy(
-            liveCount = liveList.size,
-            vodCount = vodList.size,
-            seriesCount = seriesList.size,
-            lastSyncedAt = System.currentTimeMillis()
+            liveCount = liveCount,
+            vodCount = vodCount,
+            seriesCount = seriesCount,
+            lastSyncedAt = System.currentTimeMillis(),
+            isReady = true
         )
         playlistDao.update(updated)
         return updated
