@@ -7,11 +7,14 @@ import com.example.data.local.EpgProgramEntity
 import com.example.data.local.SeriesEpisode
 import com.example.data.local.StreamItemEntity
 import com.example.data.local.StreamType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -48,12 +51,109 @@ class XtreamClient(private val httpClient: OkHttpClient) {
 
     private fun encode(value: String): String = URLEncoder.encode(value.trim(), "UTF-8")
 
-    private suspend fun getJsonText(url: String): String = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "TrioTV/3.2 (Android; ExoPlayer)")
+    private fun buildGetRequest(
+        base: String,
+        username: String,
+        password: String,
+        extraParams: Map<String, String>
+    ): Request {
+        val urlBuilder = StringBuilder("$base/player_api.php?username=${encode(username)}&password=${encode(password)}")
+        for ((k, v) in extraParams) {
+            urlBuilder.append('&').append(encode(k)).append('=').append(encode(v))
+        }
+        return Request.Builder()
+            .url(urlBuilder.toString())
+            .header("Accept", "*/*")
+            .header("User-Agent", USER_AGENT)
+            .header("Cache-Control", "no-store, no-cache")
+            .header("Pragma", "no-cache")
+            .get()
             .build()
-        httpClient.newCall(request).execute().use { response ->
+    }
+
+    private fun buildPostRequest(
+        base: String,
+        username: String,
+        password: String,
+        extraParams: Map<String, String>
+    ): Request {
+        val formBuilder = FormBody.Builder()
+            .add("username", username.trim())
+            .add("password", password.trim())
+        for ((k, v) in extraParams) {
+            formBuilder.add(k, v)
+        }
+        return Request.Builder()
+            .url("$base/player_api.php")
+            .header("Accept", "*/*")
+            .header("User-Agent", USER_AGENT)
+            .header("Cache-Control", "no-store, no-cache")
+            .header("Pragma", "no-cache")
+            .post(formBuilder.build())
+            .build()
+    }
+
+    /**
+     * Executes an Xtream `player_api.php` call using standard HTTP GET first and automatically
+     * retries with HTTP POST (`application/x-www-form-urlencoded`) if GET is blocked or fails.
+     * Caller receives an open Response (inside `use`) for zero-copy streaming into JsonReader.
+     */
+    private suspend fun executeApiCall(
+        base: String,
+        username: String,
+        password: String,
+        extraParams: Map<String, String> = emptyMap()
+    ): Response = withContext(Dispatchers.IO) {
+        val getReq = buildGetRequest(base, username, password, extraParams)
+        var getError: Throwable? = null
+        val getResponse = try {
+            httpClient.newCall(getReq).execute()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            getError = t
+            null
+        }
+
+        if (getResponse != null && getResponse.isSuccessful) {
+            return@withContext getResponse
+        }
+        val getStatusCode = getResponse?.code
+        runCatching { getResponse?.close() }
+
+        // Fallback to HTTP POST (application/x-www-form-urlencoded) for strict panels
+        val postReq = buildPostRequest(base, username, password, extraParams)
+        val postResponse = try {
+            httpClient.newCall(postReq).execute()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            throw (getError ?: t)
+        }
+
+        if (!postResponse.isSuccessful) {
+            val postCode = postResponse.code
+            runCatching { postResponse.close() }
+            val codeText = getStatusCode?.let { "GET $it / POST $postCode" } ?: "POST $postCode"
+            throw IllegalStateException("Sunucu hatası: HTTP $codeText")
+        }
+        postResponse
+    }
+
+    private suspend fun getApiJsonText(
+        base: String,
+        username: String,
+        password: String,
+        extraParams: Map<String, String> = emptyMap()
+    ): String = withContext(Dispatchers.IO) {
+        val getText = executeApiCall(base, username, password, extraParams).use { response ->
+            response.body?.string().orEmpty()
+        }
+        if (getText.isNotBlank()) return@withContext getText
+
+        // If GET returned 200 OK with an empty body, try POST explicitly once
+        val postReq = buildPostRequest(base, username, password, extraParams)
+        httpClient.newCall(postReq).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IllegalStateException("Sunucu hatası: HTTP ${response.code}")
             }
@@ -69,8 +169,7 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         val base = normalizeBaseUrl(rawServerUrl)
         val u = encode(username)
         val p = encode(password)
-        val apiUrl = "$base/player_api.php?username=$u&password=$p"
-        val body = getJsonText(apiUrl)
+        val body = getApiJsonText(base, username, password)
         val json = JSONObject(body)
         val userInfo = json.optJSONObject("user_info")
             ?: throw IllegalStateException("Geçersiz Xtream sunucu yanıtı")
@@ -113,20 +212,12 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         val base = normalizeBaseUrl(rawServerUrl)
         val u = encode(username)
         val p = encode(password)
-        val categoryMap = fetchCategoryMap("$base/player_api.php?username=$u&password=$p&action=get_live_categories")
-        val url = "$base/player_api.php?username=$u&password=$p&action=get_live_streams"
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "TrioTV/3.2 (Android; ExoPlayer)")
-            .build()
+        val categoryMap = fetchCategoryMap(base, username, password, "get_live_categories")
 
         var total = 0
         val batch = ArrayList<StreamItemEntity>(batchSize)
 
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Canlı kanallar indirilemedi (HTTP ${response.code})")
-            }
+        executeApiCall(base, username, password, mapOf("action" to "get_live_streams")).use { response ->
             val body = response.body ?: return@use
             JsonReader(InputStreamReader(BufferedInputStream(body.byteStream(), 128 * 1024), Charsets.UTF_8)).use { reader ->
                 reader.isLenient = true
@@ -201,19 +292,16 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         val base = normalizeBaseUrl(rawServerUrl)
         val u = encode(username)
         val p = encode(password)
-        val categoryMap = fetchCategoryMap("$base/player_api.php?username=$u&password=$p&action=get_vod_categories")
-        val url = "$base/player_api.php?username=$u&password=$p&action=get_vod_streams"
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "TrioTV/3.2 (Android; ExoPlayer)")
-            .build()
+        val categoryMap = fetchCategoryMap(base, username, password, "get_vod_categories")
 
         var total = 0
         val batch = ArrayList<StreamItemEntity>(batchSize)
 
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use
-            val body = response.body ?: return@use
+        val response = runCatching {
+            executeApiCall(base, username, password, mapOf("action" to "get_vod_streams"))
+        }.getOrNull()
+        response?.use { resp ->
+            val body = resp.body ?: return@use
             JsonReader(InputStreamReader(BufferedInputStream(body.byteStream(), 128 * 1024), Charsets.UTF_8)).use { reader ->
                 reader.isLenient = true
                 if (reader.peek() != JsonToken.BEGIN_ARRAY) return@use
@@ -287,19 +375,16 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         val base = normalizeBaseUrl(rawServerUrl)
         val u = encode(username)
         val p = encode(password)
-        val categoryMap = fetchCategoryMap("$base/player_api.php?username=$u&password=$p&action=get_series_categories")
-        val url = "$base/player_api.php?username=$u&password=$p&action=get_series"
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "TrioTV/3.2 (Android; ExoPlayer)")
-            .build()
+        val categoryMap = fetchCategoryMap(base, username, password, "get_series_categories")
 
         var total = 0
         val batch = ArrayList<StreamItemEntity>(batchSize)
 
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use
-            val body = response.body ?: return@use
+        val response = runCatching {
+            executeApiCall(base, username, password, mapOf("action" to "get_series"))
+        }.getOrNull()
+        response?.use { resp ->
+            val body = resp.body ?: return@use
             JsonReader(InputStreamReader(BufferedInputStream(body.byteStream(), 128 * 1024), Charsets.UTF_8)).use { reader ->
                 reader.isLenient = true
                 if (reader.peek() != JsonToken.BEGIN_ARRAY) return@use
@@ -372,7 +457,15 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         val base = normalizeBaseUrl(rawServerUrl)
         val u = encode(username)
         val p = encode(password)
-        val body = getJsonText("$base/player_api.php?username=$u&password=$p&action=get_series_info&series_id=$seriesId")
+        val body = getApiJsonText(
+            base = base,
+            username = username,
+            password = password,
+            extraParams = mapOf(
+                "action" to "get_series_info",
+                "series_id" to seriesId
+            )
+        )
         val json = JSONObject(body)
         val episodesObj = json.optJSONObject("episodes") ?: return emptyList()
         val result = mutableListOf<SeriesEpisode>()
@@ -426,7 +519,16 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         val u = encode(username)
         val p = encode(password)
         val body = runCatching {
-            getJsonText("$base/player_api.php?username=$u&password=$p&action=get_short_epg&stream_id=$streamId&limit=4")
+            getApiJsonText(
+                base = base,
+                username = username,
+                password = password,
+                extraParams = mapOf(
+                    "action" to "get_short_epg",
+                    "stream_id" to streamId,
+                    "limit" to "4"
+                )
+            )
         }.getOrNull() ?: return emptyList()
 
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
@@ -468,8 +570,15 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         }
     }
 
-    private suspend fun fetchCategoryMap(url: String): Map<String, String> {
-        val body = runCatching { getJsonText(url) }.getOrNull() ?: return emptyMap()
+    private suspend fun fetchCategoryMap(
+        base: String,
+        username: String,
+        password: String,
+        action: String
+    ): Map<String, String> {
+        val body = runCatching {
+            getApiJsonText(base, username, password, mapOf("action" to action))
+        }.getOrNull() ?: return emptyMap()
         val arr = runCatching { JSONArray(body) }.getOrNull() ?: return emptyMap()
         val map = HashMap<String, String>(arr.length())
         for (i in 0 until arr.length()) {
@@ -498,5 +607,9 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             timeZone = TimeZone.getDefault()
         }
         return fmt.format(Date(sec * 1000L))
+    }
+
+    companion object {
+        private const val USER_AGENT = "TrioTV/3.2 (Android; ExoPlayer)"
     }
 }
