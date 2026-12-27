@@ -16,6 +16,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -234,11 +235,12 @@ class TrioPlayerEngine(
                     }, 900L)
                     return
                 }
+                val httpCode = extractHttpCode(error)
                 _telemetry.update {
                     it.copy(
                         isBuffering = false,
                         isPlaying = false,
-                        errorMessage = mapErrorMessage(error)
+                        errorMessage = httpCode?.toString() ?: error.errorCodeName
                     )
                 }
             }
@@ -600,15 +602,17 @@ class TrioPlayerEngine(
         else -> null
     }
 
-    private fun mapErrorMessage(error: PlaybackException): String = when (error.errorCode) {
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Bağlantı zaman aşımına uğradı"
-        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "Sunucu yayına izin vermedi (${error.errorCodeName})"
-        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED -> "Desteklenmeyen yayın formatı"
-        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-        PlaybackException.ERROR_CODE_DECODING_FAILED -> "Video çözücü hatası"
-        else -> error.localizedMessage ?: "Yayın açılamadı"
+    private fun extractHttpCode(error: PlaybackException): Int? {
+        var cause: Throwable? = error.cause
+        var depth = 0
+        while (cause != null && depth < 6) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) {
+                return cause.responseCode
+            }
+            cause = cause.cause
+            depth++
+        }
+        return null
     }
 
     companion object {
