@@ -6,8 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.AccentTheme
 import com.example.data.local.AppLanguage
 import com.example.data.local.AspectRatioMode
+import com.example.data.local.CategoryConfig
+import com.example.data.local.CategoryConfigStore
 import com.example.data.local.CategoryCount
+import com.example.data.local.ContentViewMode
 import com.example.data.local.EpgProgramEntity
+import com.example.data.local.ManagedCategory
 import com.example.data.local.PanelDetails
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.SeriesEpisode
@@ -21,6 +25,7 @@ import com.example.data.repository.IptvRepository
 import com.example.player.PlayerTelemetry
 import com.example.player.TrackOption
 import com.example.player.TrioPlayerEngine
+import com.example.ui.screens.CategoryMoveDirection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,6 +69,94 @@ class TrioViewModel(
     }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), -1L)
 
+    private val allCategoryConfigs: StateFlow<Map<String, CategoryConfig>> = preferences
+        .map { CategoryConfigStore.parseAll(it.categoryConfigsJson) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    private val rawLiveCategories: StateFlow<List<CategoryCount>> = activePlaylistId
+        .flatMapLatest { pid ->
+            if (pid <= 0L) flowOf(emptyList())
+            else repository.observeCategories(pid, StreamType.LIVE)
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val rawVodCategories: StateFlow<List<CategoryCount>> = activePlaylistId
+        .flatMapLatest { pid ->
+            if (pid <= 0L) flowOf(emptyList())
+            else repository.observeCategories(pid, StreamType.VOD)
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val rawSeriesCategories: StateFlow<List<CategoryCount>> = activePlaylistId
+        .flatMapLatest { pid ->
+            if (pid <= 0L) flowOf(emptyList())
+            else repository.observeCategories(pid, StreamType.SERIES)
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val liveCategoryConfig: StateFlow<CategoryConfig> = combine(activePlaylistId, allCategoryConfigs) { pid, map ->
+        CategoryConfigStore.getConfig(map, pid, StreamType.LIVE)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CategoryConfig())
+
+    private val vodCategoryConfig: StateFlow<CategoryConfig> = combine(activePlaylistId, allCategoryConfigs) { pid, map ->
+        CategoryConfigStore.getConfig(map, pid, StreamType.VOD)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CategoryConfig())
+
+    private val seriesCategoryConfig: StateFlow<CategoryConfig> = combine(activePlaylistId, allCategoryConfigs) { pid, map ->
+        CategoryConfigStore.getConfig(map, pid, StreamType.SERIES)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CategoryConfig())
+
+    val liveManagedCategories: StateFlow<List<ManagedCategory>> = combine(rawLiveCategories, liveCategoryConfig) { raw, cfg ->
+        CategoryConfigStore.buildManagedList(raw, cfg)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vodManagedCategories: StateFlow<List<ManagedCategory>> = combine(rawVodCategories, vodCategoryConfig) { raw, cfg ->
+        CategoryConfigStore.buildManagedList(raw, cfg)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val seriesManagedCategories: StateFlow<List<ManagedCategory>> = combine(rawSeriesCategories, seriesCategoryConfig) { raw, cfg ->
+        CategoryConfigStore.buildManagedList(raw, cfg)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val liveCategories: StateFlow<List<CategoryCount>> = liveManagedCategories
+        .map { list -> list.filter { !it.isHidden && !it.isCustom }.map { CategoryCount(it.originalName, it.count) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vodCategories: StateFlow<List<CategoryCount>> = vodManagedCategories
+        .map { list -> list.filter { !it.isHidden && !it.isCustom }.map { CategoryCount(it.originalName, it.count) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val seriesCategories: StateFlow<List<CategoryCount>> = seriesManagedCategories
+        .map { list -> list.filter { !it.isHidden && !it.isCustom }.map { CategoryCount(it.originalName, it.count) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val liveDisplayNames: StateFlow<Map<String, String>> = liveManagedCategories
+        .map { list -> list.associate { it.originalName to it.displayName } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val vodDisplayNames: StateFlow<Map<String, String>> = vodManagedCategories
+        .map { list -> list.associate { it.originalName to it.displayName } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val seriesDisplayNames: StateFlow<Map<String, String>> = seriesManagedCategories
+        .map { list -> list.associate { it.originalName to it.displayName } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val liveCategoryOrderAlpha: StateFlow<Boolean> = liveCategoryConfig
+        .map { it.categorySortAlpha }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val vodCategoryOrderAlpha: StateFlow<Boolean> = vodCategoryConfig
+        .map { it.categorySortAlpha }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val seriesCategoryOrderAlpha: StateFlow<Boolean> = seriesCategoryConfig
+        .map { it.categorySortAlpha }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     // Filter state per stream type
     private val liveCategory = MutableStateFlow("")
     private val liveFavoritesOnly = MutableStateFlow(false)
@@ -73,41 +166,65 @@ class TrioViewModel(
     private val vodCategory = MutableStateFlow("")
     private val vodFavoritesOnly = MutableStateFlow(false)
     private val vodSearch = MutableStateFlow("")
-    private val vodSortAlpha = MutableStateFlow(true)
     private val vodLimit = MutableStateFlow(PAGE_SIZE)
 
     private val seriesCategory = MutableStateFlow("")
     private val seriesFavoritesOnly = MutableStateFlow(false)
     private val seriesSearch = MutableStateFlow("")
-    private val seriesSortAlpha = MutableStateFlow(true)
     private val seriesRawLimit = MutableStateFlow(SERIES_RAW_FETCH_LIMIT)
     private val seriesDisplayLimit = MutableStateFlow(PAGE_SIZE)
 
     val selectedLiveCategory: StateFlow<String> = liveCategory.asStateFlow()
     val isLiveFavoritesOnly: StateFlow<Boolean> = liveFavoritesOnly.asStateFlow()
     val liveSearchQuery: StateFlow<String> = liveSearch.asStateFlow()
+    val isLiveSortAlpha: StateFlow<Boolean> = preferences
+        .map { it.liveSortAlpha }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    val liveViewMode: StateFlow<ContentViewMode> = preferences
+        .map { it.liveViewMode }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ContentViewMode.LIST)
 
     val selectedVodCategory: StateFlow<String> = vodCategory.asStateFlow()
     val isVodFavoritesOnly: StateFlow<Boolean> = vodFavoritesOnly.asStateFlow()
     val vodSearchQuery: StateFlow<String> = vodSearch.asStateFlow()
-    val isVodSortAlpha: StateFlow<Boolean> = vodSortAlpha.asStateFlow()
+    val isVodSortAlpha: StateFlow<Boolean> = preferences
+        .map { it.vodSortAlpha }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val vodViewMode: StateFlow<ContentViewMode> = preferences
+        .map { it.vodViewMode }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ContentViewMode.GRID_3)
 
     val selectedSeriesCategory: StateFlow<String> = seriesCategory.asStateFlow()
     val isSeriesFavoritesOnly: StateFlow<Boolean> = seriesFavoritesOnly.asStateFlow()
     val seriesSearchQuery: StateFlow<String> = seriesSearch.asStateFlow()
-    val isSeriesSortAlpha: StateFlow<Boolean> = seriesSortAlpha.asStateFlow()
+    val isSeriesSortAlpha: StateFlow<Boolean> = preferences
+        .map { it.seriesSortAlpha }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val seriesViewMode: StateFlow<ContentViewMode> = preferences
+        .map { it.seriesViewMode }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ContentViewMode.GRID_3)
 
     val liveStreams: StateFlow<List<StreamItemEntity>> = combine(
-        activePlaylistId,
-        liveCategory,
-        liveFavoritesOnly,
-        liveSearch.debounce(160L),
-        liveLimit
-    ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, false) }
+        combine(
+            activePlaylistId,
+            liveCategory,
+            liveFavoritesOnly,
+            liveSearch.debounce(160L),
+            liveLimit
+        ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, false) },
+        combine(isLiveSortAlpha, liveCategoryConfig) { sortAlpha, cfg -> sortAlpha to cfg.hidden }
+    ) { params, (sortAlpha, hidden) -> Triple(params.copy(sortAlpha = sortAlpha), hidden, sortAlpha) }
         .distinctUntilChanged()
-        .flatMapLatest { f ->
+        .flatMapLatest { (f, hidden, sortAlpha) ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.LIVE, f.category, f.favoritesOnly, f.query, f.limit, false)
+            else repository.observeStreams(f.playlistId, StreamType.LIVE, f.category, f.favoritesOnly, f.query, f.limit, sortAlpha)
+                .map { list -> if (hidden.isEmpty()) list else list.filter { it.groupName !in hidden } }
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -120,12 +237,13 @@ class TrioViewModel(
             vodSearch.debounce(160L),
             vodLimit
         ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, true) },
-        vodSortAlpha
-    ) { params, sortAlpha -> params.copy(sortAlpha = sortAlpha) }
+        combine(isVodSortAlpha, vodCategoryConfig) { sortAlpha, cfg -> sortAlpha to cfg.hidden }
+    ) { params, (sortAlpha, hidden) -> Triple(params.copy(sortAlpha = sortAlpha), hidden, sortAlpha) }
         .distinctUntilChanged()
-        .flatMapLatest { f ->
+        .flatMapLatest { (f, hidden, sortAlpha) ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.VOD, f.category, f.favoritesOnly, f.query, f.limit, f.sortAlpha)
+            else repository.observeStreams(f.playlistId, StreamType.VOD, f.category, f.favoritesOnly, f.query, f.limit, sortAlpha)
+                .map { list -> if (hidden.isEmpty()) list else list.filter { it.groupName !in hidden } }
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -138,13 +256,16 @@ class TrioViewModel(
             seriesSearch.debounce(160L),
             seriesRawLimit
         ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, true) },
-        seriesSortAlpha
-    ) { params, sortAlpha -> params.copy(sortAlpha = sortAlpha) }
+        combine(isSeriesSortAlpha, seriesCategoryConfig) { sortAlpha, cfg -> sortAlpha to cfg.hidden }
+    ) { params, (sortAlpha, hidden) -> Triple(params.copy(sortAlpha = sortAlpha), hidden, sortAlpha) }
         .distinctUntilChanged()
-        .flatMapLatest { f ->
+        .flatMapLatest { (f, hidden, sortAlpha) ->
             if (f.playlistId <= 0L) flowOf(emptyList())
             else repository.observeSeriesRaw(f.playlistId, f.category, f.favoritesOnly, f.query, f.limit)
-                .map { rawItems -> SeriesGrouper.groupSeries(rawItems, f.sortAlpha) }
+                .map { rawItems ->
+                    val visible = if (hidden.isEmpty()) rawItems else rawItems.filter { it.groupName !in hidden }
+                    SeriesGrouper.groupSeries(visible, sortAlpha)
+                }
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -159,30 +280,6 @@ class TrioViewModel(
     val groupedSeriesTotalCount: StateFlow<Int> = allGroupedSeries
         .map { it.size }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
-
-    val liveCategories: StateFlow<List<CategoryCount>> = activePlaylistId
-        .flatMapLatest { pid ->
-            if (pid <= 0L) flowOf(emptyList())
-            else repository.observeCategories(pid, StreamType.LIVE)
-        }
-        .flowOn(Dispatchers.IO)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val vodCategories: StateFlow<List<CategoryCount>> = activePlaylistId
-        .flatMapLatest { pid ->
-            if (pid <= 0L) flowOf(emptyList())
-            else repository.observeCategories(pid, StreamType.VOD)
-        }
-        .flowOn(Dispatchers.IO)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val seriesCategories: StateFlow<List<CategoryCount>> = activePlaylistId
-        .flatMapLatest { pid ->
-            if (pid <= 0L) flowOf(emptyList())
-            else repository.observeCategories(pid, StreamType.SERIES)
-        }
-        .flowOn(Dispatchers.IO)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val liveTotalCount: StateFlow<Int> = activePlaylistId
         .flatMapLatest { pid -> if (pid <= 0L) flowOf(0) else repository.observeCount(pid, StreamType.LIVE) }
@@ -276,6 +373,171 @@ class TrioViewModel(
         }
     }
 
+    fun toggleLiveSortAlpha() {
+        val next = !isLiveSortAlpha.value
+        liveLimit.value = PAGE_SIZE
+        viewModelScope.launch { repository.setSortAlpha(StreamType.LIVE, next) }
+    }
+
+    fun toggleVodSortAlpha() {
+        val next = !isVodSortAlpha.value
+        vodLimit.value = PAGE_SIZE
+        viewModelScope.launch { repository.setSortAlpha(StreamType.VOD, next) }
+    }
+
+    fun toggleSeriesSortAlpha() {
+        val next = !isSeriesSortAlpha.value
+        seriesDisplayLimit.value = PAGE_SIZE
+        viewModelScope.launch { repository.setSortAlpha(StreamType.SERIES, next) }
+    }
+
+    fun toggleViewMode(type: StreamType) {
+        val current = when (type) {
+            StreamType.LIVE -> liveViewMode.value
+            StreamType.VOD -> vodViewMode.value
+            StreamType.SERIES -> seriesViewMode.value
+        }
+        val next = if (current == ContentViewMode.LIST) ContentViewMode.GRID_3 else ContentViewMode.LIST
+        viewModelScope.launch { repository.setViewMode(type, next) }
+    }
+
+    fun toggleContentSortAlpha(type: StreamType) {
+        when (type) {
+            StreamType.LIVE -> toggleLiveSortAlpha()
+            StreamType.VOD -> toggleVodSortAlpha()
+            StreamType.SERIES -> toggleSeriesSortAlpha()
+        }
+    }
+
+    fun setCategoryHidden(type: StreamType, originalName: String, hidden: Boolean) {
+        val pid = activePlaylistId.value
+        if (pid <= 0L) return
+        viewModelScope.launch {
+            repository.updateCategoryConfig(pid, type) { cfg ->
+                val nextHidden = if (hidden) cfg.hidden + originalName else cfg.hidden - originalName
+                cfg.copy(hidden = nextHidden)
+            }
+            if (hidden) {
+                when (type) {
+                    StreamType.LIVE -> if (liveCategory.value == originalName) liveCategory.value = ""
+                    StreamType.VOD -> if (vodCategory.value == originalName) vodCategory.value = ""
+                    StreamType.SERIES -> if (seriesCategory.value == originalName) seriesCategory.value = ""
+                }
+            }
+        }
+    }
+
+    fun setAllCategoriesHidden(type: StreamType, hidden: Boolean) {
+        val pid = activePlaylistId.value
+        if (pid <= 0L) return
+        val currentManaged = when (type) {
+            StreamType.LIVE -> liveManagedCategories.value
+            StreamType.VOD -> vodManagedCategories.value
+            StreamType.SERIES -> seriesManagedCategories.value
+        }
+        viewModelScope.launch {
+            repository.updateCategoryConfig(pid, type) { cfg ->
+                cfg.copy(hidden = if (hidden) currentManaged.map { it.originalName }.toSet() else emptySet())
+            }
+            if (hidden) {
+                when (type) {
+                    StreamType.LIVE -> liveCategory.value = ""
+                    StreamType.VOD -> vodCategory.value = ""
+                    StreamType.SERIES -> seriesCategory.value = ""
+                }
+            }
+        }
+    }
+
+    fun renameCategory(type: StreamType, originalName: String, newName: String) {
+        val pid = activePlaylistId.value
+        if (pid <= 0L) return
+        viewModelScope.launch {
+            repository.updateCategoryConfig(pid, type) { cfg ->
+                val nextMap = cfg.renamed.toMutableMap()
+                if (newName.isBlank() || newName == originalName) nextMap.remove(originalName)
+                else nextMap[originalName] = newName
+                cfg.copy(renamed = nextMap)
+            }
+        }
+    }
+
+    fun createCustomCategory(type: StreamType, name: String) {
+        val pid = activePlaylistId.value
+        val trimmed = name.trim()
+        if (pid <= 0L || trimmed.isEmpty()) return
+        viewModelScope.launch {
+            repository.updateCategoryConfig(pid, type) { cfg ->
+                if (trimmed in cfg.customCategories) cfg
+                else cfg.copy(
+                    customCategories = cfg.customCategories + trimmed,
+                    order = listOf(trimmed) + cfg.order.filterNot { it == trimmed },
+                    categorySortAlpha = false
+                )
+            }
+        }
+    }
+
+    fun deleteCustomCategory(type: StreamType, name: String) {
+        val pid = activePlaylistId.value
+        if (pid <= 0L) return
+        viewModelScope.launch {
+            repository.updateCategoryConfig(pid, type) { cfg ->
+                cfg.copy(
+                    customCategories = cfg.customCategories.filterNot { it == name },
+                    hidden = cfg.hidden - name,
+                    renamed = cfg.renamed - name,
+                    order = cfg.order.filterNot { it == name }
+                )
+            }
+        }
+    }
+
+    fun moveCategory(type: StreamType, originalName: String, direction: CategoryMoveDirection) {
+        val pid = activePlaylistId.value
+        if (pid <= 0L) return
+        val currentList = when (type) {
+            StreamType.LIVE -> liveManagedCategories.value
+            StreamType.VOD -> vodManagedCategories.value
+            StreamType.SERIES -> seriesManagedCategories.value
+        }.map { it.originalName }.toMutableList()
+        val idx = currentList.indexOf(originalName)
+        if (idx < 0) return
+        when (direction) {
+            CategoryMoveDirection.TOP -> {
+                currentList.removeAt(idx)
+                currentList.add(0, originalName)
+            }
+            CategoryMoveDirection.UP -> {
+                if (idx > 0) {
+                    currentList.removeAt(idx)
+                    currentList.add(idx - 1, originalName)
+                }
+            }
+            CategoryMoveDirection.DOWN -> {
+                if (idx < currentList.lastIndex) {
+                    currentList.removeAt(idx)
+                    currentList.add(idx + 1, originalName)
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.updateCategoryConfig(pid, type) { cfg ->
+                cfg.copy(order = currentList, categorySortAlpha = false)
+            }
+        }
+    }
+
+    fun toggleCategoryOrderAlpha(type: StreamType) {
+        val pid = activePlaylistId.value
+        if (pid <= 0L) return
+        viewModelScope.launch {
+            repository.updateCategoryConfig(pid, type) { cfg ->
+                cfg.copy(categorySortAlpha = !cfg.categorySortAlpha)
+            }
+        }
+    }
+
     fun setVodCategory(category: String) {
         vodCategory.value = category
         vodLimit.value = PAGE_SIZE
@@ -283,11 +545,6 @@ class TrioViewModel(
 
     fun toggleVodFavoritesOnly() {
         vodFavoritesOnly.value = !vodFavoritesOnly.value
-        vodLimit.value = PAGE_SIZE
-    }
-
-    fun toggleVodSortAlpha() {
-        vodSortAlpha.value = !vodSortAlpha.value
         vodLimit.value = PAGE_SIZE
     }
 
@@ -310,11 +567,6 @@ class TrioViewModel(
 
     fun toggleSeriesFavoritesOnly() {
         seriesFavoritesOnly.value = !seriesFavoritesOnly.value
-        seriesDisplayLimit.value = PAGE_SIZE
-    }
-
-    fun toggleSeriesSortAlpha() {
-        seriesSortAlpha.value = !seriesSortAlpha.value
         seriesDisplayLimit.value = PAGE_SIZE
     }
 

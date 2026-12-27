@@ -53,6 +53,7 @@ fun CategoryPickerSheet(
     categories: List<CategoryCount>,
     totalCount: Int,
     selectedCategory: String,
+    displayNames: Map<String, String> = emptyMap(),
     onSelectCategory: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -98,7 +99,7 @@ fun CategoryPickerSheet(
                 }
                 items(categories, key = { it.groupName }) { cat ->
                     CategorySheetRow(
-                        title = cat.groupName,
+                        title = displayNames[cat.groupName] ?: cat.groupName,
                         count = cat.count,
                         selected = selectedCategory == cat.groupName,
                         onClick = {

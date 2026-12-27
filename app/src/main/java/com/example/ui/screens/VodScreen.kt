@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed as lazyListItemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.CategoryCount
+import com.example.data.local.ContentViewMode
 import com.example.data.local.StreamItemEntity
 import com.example.ui.components.CategoryPickerSheet
 import com.example.ui.strings.LocalAppStrings
@@ -72,13 +77,16 @@ fun VodScreen(
     movies: List<StreamItemEntity>,
     totalCount: Int,
     categories: List<CategoryCount>,
+    displayNames: Map<String, String> = emptyMap(),
     selectedCategory: String,
     favoritesOnly: Boolean,
     sortAlpha: Boolean,
+    viewMode: ContentViewMode,
     searchQuery: String,
     onCategorySelected: (String) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
     onToggleSortAlpha: () -> Unit,
+    onToggleViewMode: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onMovieClick: (StreamItemEntity) -> Unit,
     onToggleFavorite: (StreamItemEntity) -> Unit,
@@ -131,7 +139,7 @@ fun VodScreen(
                     Icon(Icons.Rounded.Menu, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = selectedCategory.ifEmpty { strings.all },
+                        text = if (selectedCategory.isEmpty()) strings.all else (displayNames[selectedCategory] ?: selectedCategory),
                         color = accent.primary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -161,6 +169,24 @@ fun VodScreen(
                     imageVector = Icons.Rounded.SortByAlpha,
                     contentDescription = "A-Z",
                     tint = if (sortAlpha) accent.primary else TextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianSurface)
+                    .border(1.dp, ObsidianBorder, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onToggleViewMode)
+                    .testTag("vod_view_mode_toggle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (viewMode == ContentViewMode.GRID_3) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                    contentDescription = if (viewMode == ContentViewMode.GRID_3) "List" else "3-Column Grid",
+                    tint = accent.primary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -224,12 +250,30 @@ fun VodScreen(
             ) {
                 Text(strings.noMoviesFound, color = TextSecondary, fontSize = 14.sp)
             }
+        } else if (viewMode == ContentViewMode.LIST) {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                lazyListItemsIndexed(movies, key = { _, m -> m.id }) { index, movie ->
+                    if (index >= movies.size - 20 && movies.size < totalCount) {
+                        androidx.compose.runtime.LaunchedEffect(movies.size) { onLoadMore() }
+                    }
+                    PosterListRow(
+                        item = movie,
+                        subtitle = displayNames[movie.groupName] ?: movie.groupName,
+                        onClick = { onMovieClick(movie) },
+                        onToggleFavorite = { onToggleFavorite(movie) }
+                    )
+                }
+            }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 112.dp),
+                columns = GridCells.Fixed(3),
                 contentPadding = PaddingValues(bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 itemsIndexed(movies, key = { _, m -> m.id }) { index, movie ->
@@ -256,9 +300,99 @@ fun VodScreen(
             categories = categories,
             totalCount = allSheetTotal,
             selectedCategory = selectedCategory,
+            displayNames = displayNames,
             onSelectCategory = onCategorySelected,
             onDismiss = { showCategorySheet = false }
         )
+    }
+}
+
+@Composable
+fun PosterListRow(
+    item: StreamItemEntity,
+    subtitle: String,
+    badgeText: String = "",
+    onClick: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    val accent = LocalTrioAccent.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(ObsidianSurface)
+            .border(1.dp, ObsidianBorder, shape)
+            .clickable(onClick = onClick)
+            .testTag("poster_row_${item.id}")
+            .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(50.dp)
+                .height(68.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF0E1118)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (item.logoUrl.isNotBlank()) {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(item.logoUrl)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    error = {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Movie, contentDescription = null, tint = TextTertiary, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                )
+            } else {
+                Icon(Icons.Rounded.Movie, contentDescription = null, tint = TextTertiary, modifier = Modifier.size(22.dp))
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.name,
+                color = TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = subtitle,
+                color = TextSecondary,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val meta = badgeText.ifBlank { if (item.rating.isNotBlank()) "★ ${item.rating}" else "" }
+            if (meta.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = meta,
+                    color = accent.primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        }
+        IconButton(onClick = onToggleFavorite) {
+            Icon(
+                imageVector = if (item.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                contentDescription = "Favorite",
+                tint = if (item.isFavorite) accent.primary else TextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 

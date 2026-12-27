@@ -85,7 +85,29 @@ data class AppStrings(
     val seasonLabel: (Int) -> String,
     val darkThemeLabel: String,
     val fillErrorFields: String,
-    val backToHome: String
+    val backToHome: String,
+    // Category Hide & Management
+    val hideCategoriesTitle: String,
+    val hideCategoriesSub: String,
+    val liveCategoriesScreenTitle: String,
+    val vodCategoriesScreenTitle: String,
+    val seriesCategoriesScreenTitle: String,
+    val showAll: String,
+    val hideAll: String,
+    val newCategory: String,
+    val categoryOrder: String,
+    val contentOrder: String,
+    val orderCustom: String,
+    val orderAlpha: String,
+    val rename: String,
+    val moveToTop: String,
+    val moveUp: String,
+    val moveDown: String,
+    val hideAction: String,
+    val showAction: String,
+    val deleteCategory: String,
+    val save: String,
+    val categoryNameHint: String
 )
 
 private val TurkishStrings = AppStrings(
@@ -167,7 +189,28 @@ private val TurkishStrings = AppStrings(
     seasonLabel = { s -> "$s. Sezon" },
     darkThemeLabel = "Koyu Tema",
     fillErrorFields = "Lütfen gerekli tüm alanları doldurun.",
-    backToHome = "Geri"
+    backToHome = "Geri",
+    hideCategoriesTitle = "Gizleme",
+    hideCategoriesSub = "Live, VOD, Series Kategori Yönetimi",
+    liveCategoriesScreenTitle = "Canlı TV kategorileri",
+    vodCategoriesScreenTitle = "VOD kategorileri",
+    seriesCategoriesScreenTitle = "Dizi kategorileri",
+    showAll = "Tümünü göster",
+    hideAll = "Tümünü gizle",
+    newCategory = "Yeni kategori",
+    categoryOrder = "Kategori sırası",
+    contentOrder = "İçerik sırası",
+    orderCustom = "Özel",
+    orderAlpha = "A–Z",
+    rename = "Adını değiştir",
+    moveToTop = "En üste taşı",
+    moveUp = "Yukarı taşı",
+    moveDown = "Aşağı taşı",
+    hideAction = "Gizle",
+    showAction = "Göster",
+    deleteCategory = "Kategoriyi sil",
+    save = "Kaydet",
+    categoryNameHint = "Kategori adı"
 )
 
 private val EnglishStrings = AppStrings(
@@ -249,7 +292,28 @@ private val EnglishStrings = AppStrings(
     seasonLabel = { s -> "Season $s" },
     darkThemeLabel = "Dark Theme",
     fillErrorFields = "Please fill in all required fields.",
-    backToHome = "Back"
+    backToHome = "Back",
+    hideCategoriesTitle = "Hide",
+    hideCategoriesSub = "Live, VOD, Series Category Manager",
+    liveCategoriesScreenTitle = "Live TV categories",
+    vodCategoriesScreenTitle = "VOD categories",
+    seriesCategoriesScreenTitle = "Series categories",
+    showAll = "Show all",
+    hideAll = "Hide all",
+    newCategory = "New category",
+    categoryOrder = "Category order",
+    contentOrder = "Content order",
+    orderCustom = "Custom",
+    orderAlpha = "A–Z",
+    rename = "Rename",
+    moveToTop = "Move to top",
+    moveUp = "Move up",
+    moveDown = "Move down",
+    hideAction = "Hide",
+    showAction = "Show",
+    deleteCategory = "Delete category",
+    save = "Save",
+    categoryNameHint = "Category name"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

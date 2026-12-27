@@ -53,6 +53,9 @@ fun CategoriesScreen(
     liveCategories: List<CategoryCount>,
     vodCategories: List<CategoryCount>,
     seriesCategories: List<CategoryCount>,
+    liveDisplayNames: Map<String, String> = emptyMap(),
+    vodDisplayNames: Map<String, String> = emptyMap(),
+    seriesDisplayNames: Map<String, String> = emptyMap(),
     onOpenCategory: (StreamType, String) -> Unit,
     onAddPlaylistClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -70,6 +73,11 @@ fun CategoriesScreen(
         StreamType.LIVE -> liveCategories
         StreamType.VOD -> vodCategories
         StreamType.SERIES -> seriesCategories
+    }
+    val activeDisplayNames = when (selectedType) {
+        StreamType.LIVE -> liveDisplayNames
+        StreamType.VOD -> vodDisplayNames
+        StreamType.SERIES -> seriesDisplayNames
     }
 
     Column(
@@ -159,7 +167,7 @@ fun CategoriesScreen(
                 }
                 items(activeList, key = { "${selectedType.name}_${it.groupName}" }) { cat ->
                     CategoryTile(
-                        title = cat.groupName,
+                        title = activeDisplayNames[cat.groupName] ?: cat.groupName,
                         count = cat.count,
                         onClick = { onOpenCategory(selectedType, cat.groupName) }
                     )

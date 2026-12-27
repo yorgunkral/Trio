@@ -18,17 +18,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -54,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.CategoryCount
+import com.example.data.local.ContentViewMode
 import com.example.data.local.EpgProgramEntity
 import com.example.data.local.StreamItemEntity
 import com.example.player.PlayerTelemetry
@@ -85,12 +92,17 @@ fun LiveScreen(
     channels: List<StreamItemEntity>,
     totalCount: Int,
     categories: List<CategoryCount>,
+    displayNames: Map<String, String> = emptyMap(),
     selectedCategory: String,
     favoritesOnly: Boolean,
+    sortAlpha: Boolean,
+    viewMode: ContentViewMode,
     searchQuery: String,
     epgNowMap: Map<String, EpgProgramEntity>,
     onCategorySelected: (String) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
+    onToggleSortAlpha: () -> Unit,
+    onToggleViewMode: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onChannelClick: (StreamItemEntity) -> Unit,
     onToggleFavorite: (StreamItemEntity) -> Unit,
@@ -132,14 +144,14 @@ fun LiveScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Action & Filter Toolbar (matching Screenshot 2: [Tümü (N)] [Search] [Fullscreen] [Star] [Dot])
+        // Action & Filter Toolbar Row 1: [Category Pill] [A-Z] [List/3-Grid] [Star]
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val pillShape = RoundedCornerShape(12.dp)
-            val categoryLabel = selectedCategory.ifEmpty { strings.all }
+            val categoryLabel = if (selectedCategory.isEmpty()) strings.all else (displayNames[selectedCategory] ?: selectedCategory)
             val allCategoriesTotal = remember(categories) { categories.sumOf { it.count } }
             val activeCategoryCount = remember(categories, selectedCategory, totalCount, allCategoriesTotal) {
                 if (selectedCategory.isEmpty()) {
@@ -192,31 +204,28 @@ fun LiveScreen(
             }
 
             ToolbarSquareButton(
-                active = showSearch,
-                testTag = "live_search_toggle",
-                onClick = {
-                    showSearch = !showSearch
-                    if (!showSearch && searchQuery.isNotEmpty()) onSearchQueryChange("")
-                }
+                active = sortAlpha,
+                testTag = "live_sort_alpha_toggle",
+                onClick = onToggleSortAlpha
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = strings.searchHint,
-                    tint = if (showSearch) accent.primary else TextPrimary,
+                    imageVector = Icons.Rounded.SortByAlpha,
+                    contentDescription = "A-Z",
+                    tint = if (sortAlpha) accent.primary else TextPrimary,
                     modifier = Modifier.size(20.dp)
                 )
             }
 
             ToolbarSquareButton(
                 active = false,
-                testTag = "live_fullscreen_button",
-                onClick = onToggleFullscreen
+                testTag = "live_view_mode_toggle",
+                onClick = onToggleViewMode
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Fullscreen,
-                    contentDescription = "Fullscreen",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(22.dp)
+                    imageVector = if (viewMode == ContentViewMode.GRID_3) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                    contentDescription = if (viewMode == ContentViewMode.GRID_3) "List" else "3-Column Grid",
+                    tint = accent.primary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
@@ -232,28 +241,28 @@ fun LiveScreen(
                     modifier = Modifier.size(20.dp)
                 )
             }
-
-            // 5th circular dot button matching Screenshot 2 — opens real Engine Diagnostics & Audio/Subtitle Tracks sheet
-            ToolbarSquareButton(
-                active = false,
-                testTag = "live_engine_tracks_button",
-                onClick = onOpenTracksSheet
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(if (telemetry.isPlaying) Color.White else TextSecondary)
-                )
-            }
         }
 
-        // Expandable search bar
-        AnimatedVisibility(visible = showSearch) {
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Row 2: [Search field] [Fullscreen] [Engine/Tracks]
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
-                placeholder = { Text(strings.searchHint, color = TextTertiary, fontSize = 13.sp) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = strings.searchHint,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                placeholder = { Text(strings.searchHint, color = TextTertiary, fontSize = 13.sp, maxLines = 1) },
                 singleLine = true,
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -273,10 +282,35 @@ fun LiveScreen(
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
+                    .weight(1f)
                     .testTag("live_search_input")
             )
+
+            ToolbarSquareButton(
+                active = false,
+                testTag = "live_fullscreen_button",
+                onClick = onToggleFullscreen
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Fullscreen,
+                    contentDescription = "Fullscreen",
+                    tint = TextPrimary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            ToolbarSquareButton(
+                active = false,
+                testTag = "live_engine_tracks_button",
+                onClick = onOpenTracksSheet
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(if (telemetry.isPlaying) Color.White else TextSecondary)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -297,6 +331,29 @@ fun LiveScreen(
                     fontSize = 14.sp,
                     textAlign = TextAlign.Center
                 )
+            }
+        } else if (viewMode == ContentViewMode.GRID_3) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                gridItemsIndexed(channels, key = { _, ch -> ch.id }) { index, channel ->
+                    if (index >= channels.size - 20 && channels.size < totalCount) {
+                        androidx.compose.runtime.LaunchedEffect(channels.size) { onLoadMore() }
+                    }
+                    val isSelected = telemetry.streamId == channel.id
+                    ChannelGridCard(
+                        channel = channel,
+                        isPlayingSelected = isSelected,
+                        onClick = { onChannelClick(channel) },
+                        onToggleFavorite = { onToggleFavorite(channel) }
+                    )
+                }
             }
         } else {
             LazyColumn(
@@ -336,8 +393,65 @@ fun LiveScreen(
             categories = categories,
             totalCount = allSheetTotal,
             selectedCategory = selectedCategory,
+            displayNames = displayNames,
             onSelectCategory = onCategorySelected,
             onDismiss = { showCategorySheet = false }
+        )
+    }
+}
+
+@Composable
+private fun ChannelGridCard(
+    channel: StreamItemEntity,
+    isPlayingSelected: Boolean,
+    onClick: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    val accent = LocalTrioAccent.current
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (isPlayingSelected) accent.activeCardBg else ObsidianSurface)
+            .border(
+                width = if (isPlayingSelected) 1.5.dp else 1.dp,
+                color = if (isPlayingSelected) accent.primary else ObsidianBorder,
+                shape = shape
+            )
+            .clickable(onClick = onClick)
+            .testTag("channel_grid_${channel.id}")
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            ChannelLogoBox(
+                name = channel.name,
+                logoUrl = channel.logoUrl,
+                size = 48.dp,
+                modifier = Modifier.align(Alignment.Center)
+            )
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) {
+                Icon(
+                    imageVector = if (channel.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    contentDescription = "Favorite",
+                    tint = if (channel.isFavorite) accent.primary else TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = channel.name,
+            color = if (isPlayingSelected) accent.primary else TextPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
     }
 }

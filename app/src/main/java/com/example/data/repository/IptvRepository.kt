@@ -133,6 +133,15 @@ class IptvRepository(
     suspend fun setLanguage(lang: AppLanguage) = prefs.setLanguage(lang)
     suspend fun setAspectRatio(mode: AspectRatioMode) = prefs.setAspectRatio(mode)
     suspend fun setAccentTheme(theme: AccentTheme) = prefs.setAccentTheme(theme)
+    suspend fun setViewMode(type: StreamType, mode: com.example.data.local.ContentViewMode) =
+        prefs.setViewMode(type, mode)
+    suspend fun setSortAlpha(type: StreamType, sortAlpha: Boolean) =
+        prefs.setSortAlpha(type, sortAlpha)
+    suspend fun updateCategoryConfig(
+        playlistId: Long,
+        streamType: StreamType,
+        transform: (com.example.data.local.CategoryConfig) -> com.example.data.local.CategoryConfig
+    ) = prefs.updateCategoryConfig(playlistId, streamType, transform)
 
     suspend fun toggleFavorite(stream: StreamItemEntity) {
         streamDao.setFavorite(stream.id, !stream.isFavorite)

@@ -22,15 +22,18 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed as lazyListItemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -56,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.CategoryCount
+import com.example.data.local.ContentViewMode
 import com.example.data.local.SeriesEpisode
 import com.example.data.local.StreamItemEntity
 import com.example.data.remote.GroupedSeriesCard
@@ -77,9 +81,11 @@ fun SeriesScreen(
     seriesCards: List<GroupedSeriesCard>,
     totalCount: Int,
     categories: List<CategoryCount>,
+    displayNames: Map<String, String> = emptyMap(),
     selectedCategory: String,
     favoritesOnly: Boolean,
     sortAlpha: Boolean,
+    viewMode: ContentViewMode,
     searchQuery: String,
     selectedSeries: StreamItemEntity?,
     episodes: List<SeriesEpisode>,
@@ -87,6 +93,7 @@ fun SeriesScreen(
     onCategorySelected: (String) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
     onToggleSortAlpha: () -> Unit,
+    onToggleViewMode: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSeriesCardClick: (GroupedSeriesCard) -> Unit,
     onDismissSeriesSheet: () -> Unit,
@@ -132,7 +139,7 @@ fun SeriesScreen(
                     Icon(Icons.Rounded.Menu, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = selectedCategory.ifEmpty { strings.all },
+                        text = if (selectedCategory.isEmpty()) strings.all else (displayNames[selectedCategory] ?: selectedCategory),
                         color = accent.primary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -162,6 +169,24 @@ fun SeriesScreen(
                     imageVector = Icons.Rounded.SortByAlpha,
                     contentDescription = "A-Z",
                     tint = if (sortAlpha) accent.primary else TextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianSurface)
+                    .border(1.dp, ObsidianBorder, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onToggleViewMode)
+                    .testTag("series_view_mode_toggle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (viewMode == ContentViewMode.GRID_3) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                    contentDescription = if (viewMode == ContentViewMode.GRID_3) "List" else "3-Column Grid",
+                    tint = accent.primary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -225,12 +250,37 @@ fun SeriesScreen(
             ) {
                 Text(strings.noSeriesFound, color = TextSecondary, fontSize = 14.sp)
             }
+        } else if (viewMode == ContentViewMode.LIST) {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                lazyListItemsIndexed(seriesCards, key = { _, card -> card.key }) { index, card ->
+                    if (index >= seriesCards.size - 20 && seriesCards.size < totalCount) {
+                        LaunchedEffect(seriesCards.size) { onLoadMore() }
+                    }
+                    val badge = when {
+                        card.episodeCount > 0 && card.seasonCount > 1 -> "${card.seasonCount}S · ${card.episodeCount}B"
+                        card.episodeCount > 0 -> "${card.episodeCount} Bölüm"
+                        card.representative.rating.isNotBlank() -> "★ ${card.representative.rating}"
+                        else -> ""
+                    }
+                    PosterListRow(
+                        item = card.representative,
+                        subtitle = displayNames[card.representative.groupName] ?: card.representative.groupName,
+                        badgeText = badge,
+                        onClick = { onSeriesCardClick(card) },
+                        onToggleFavorite = { onToggleFavorite(card.representative) }
+                    )
+                }
+            }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 112.dp),
+                columns = GridCells.Fixed(3),
                 contentPadding = PaddingValues(bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 itemsIndexed(seriesCards, key = { _, card -> card.key }) { index, card ->
@@ -262,6 +312,7 @@ fun SeriesScreen(
             categories = categories,
             totalCount = allSheetTotal,
             selectedCategory = selectedCategory,
+            displayNames = displayNames,
             onSelectCategory = onCategorySelected,
             onDismiss = { showCategorySheet = false }
         )

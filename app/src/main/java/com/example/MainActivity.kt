@@ -37,6 +37,7 @@ import com.example.ui.components.MiniNowPlayingBar
 import com.example.ui.components.TrioBottomBar
 import com.example.ui.components.TrioTopBar
 import com.example.ui.screens.CategoriesScreen
+import com.example.ui.screens.CategoryHideScreen
 import com.example.ui.screens.FullscreenPlayerScreen
 import com.example.ui.screens.LiveScreen
 import com.example.ui.screens.PlaylistLoginScreen
@@ -135,18 +136,31 @@ private fun TrioTvRoot(
     val liveCategories by viewModel.liveCategories.collectAsStateWithLifecycle()
     val vodCategories by viewModel.vodCategories.collectAsStateWithLifecycle()
     val seriesCategories by viewModel.seriesCategories.collectAsStateWithLifecycle()
+    val liveManagedCategories by viewModel.liveManagedCategories.collectAsStateWithLifecycle()
+    val vodManagedCategories by viewModel.vodManagedCategories.collectAsStateWithLifecycle()
+    val seriesManagedCategories by viewModel.seriesManagedCategories.collectAsStateWithLifecycle()
+    val liveDisplayNames by viewModel.liveDisplayNames.collectAsStateWithLifecycle()
+    val vodDisplayNames by viewModel.vodDisplayNames.collectAsStateWithLifecycle()
+    val seriesDisplayNames by viewModel.seriesDisplayNames.collectAsStateWithLifecycle()
+    val liveCatOrderAlpha by viewModel.liveCategoryOrderAlpha.collectAsStateWithLifecycle()
+    val vodCatOrderAlpha by viewModel.vodCategoryOrderAlpha.collectAsStateWithLifecycle()
+    val seriesCatOrderAlpha by viewModel.seriesCategoryOrderAlpha.collectAsStateWithLifecycle()
     val liveTotal by viewModel.liveTotalCount.collectAsStateWithLifecycle()
     val vodTotal by viewModel.vodTotalCount.collectAsStateWithLifecycle()
     val liveCat by viewModel.selectedLiveCategory.collectAsStateWithLifecycle()
     val liveFav by viewModel.isLiveFavoritesOnly.collectAsStateWithLifecycle()
+    val liveSortAlpha by viewModel.isLiveSortAlpha.collectAsStateWithLifecycle()
+    val liveViewMode by viewModel.liveViewMode.collectAsStateWithLifecycle()
     val liveQuery by viewModel.liveSearchQuery.collectAsStateWithLifecycle()
     val vodCat by viewModel.selectedVodCategory.collectAsStateWithLifecycle()
     val vodFav by viewModel.isVodFavoritesOnly.collectAsStateWithLifecycle()
     val vodSortAlpha by viewModel.isVodSortAlpha.collectAsStateWithLifecycle()
+    val vodViewMode by viewModel.vodViewMode.collectAsStateWithLifecycle()
     val vodQuery by viewModel.vodSearchQuery.collectAsStateWithLifecycle()
     val seriesCat by viewModel.selectedSeriesCategory.collectAsStateWithLifecycle()
     val seriesFav by viewModel.isSeriesFavoritesOnly.collectAsStateWithLifecycle()
     val seriesSortAlpha by viewModel.isSeriesSortAlpha.collectAsStateWithLifecycle()
+    val seriesViewMode by viewModel.seriesViewMode.collectAsStateWithLifecycle()
     val seriesQuery by viewModel.seriesSearchQuery.collectAsStateWithLifecycle()
     val epgNowMap by viewModel.epgNowMap.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
@@ -164,6 +178,7 @@ private fun TrioTvRoot(
 
     var selectedTab by remember { mutableStateOf(MainTab.LIVE) }
     var showLoginScreen by remember { mutableStateOf(false) }
+    var showHideScreen by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     var showTracksSheet by remember { mutableStateOf(false) }
 
@@ -201,15 +216,19 @@ private fun TrioTvRoot(
             containerColor = ObsidianBg,
             topBar = {
                 TrioTopBar(
-                    showBackButton = showLoginScreen,
+                    showBackButton = showLoginScreen || showHideScreen,
                     onBackClick = {
-                        viewModel.clearSyncError()
-                        showLoginScreen = false
+                        if (showLoginScreen) {
+                            viewModel.clearSyncError()
+                            showLoginScreen = false
+                        } else if (showHideScreen) {
+                            showHideScreen = false
+                        }
                     }
                 )
             },
             bottomBar = {
-                if (!showLoginScreen) {
+                if (!showLoginScreen && !showHideScreen) {
                     androidx.compose.foundation.layout.Column {
                         if (telemetry.url.isNotBlank() && selectedTab != MainTab.LIVE) {
                             MiniNowPlayingBar(
@@ -287,6 +306,49 @@ private fun TrioTvRoot(
                             showLoginScreen = false
                         }
                     )
+                } else if (showHideScreen) {
+                    CategoryHideScreen(
+                        hasActivePlaylist = hasActivePlaylist,
+                        liveManagedCategories = liveManagedCategories,
+                        vodManagedCategories = vodManagedCategories,
+                        seriesManagedCategories = seriesManagedCategories,
+                        liveCategorySortAlpha = liveCatOrderAlpha,
+                        vodCategorySortAlpha = vodCatOrderAlpha,
+                        seriesCategorySortAlpha = seriesCatOrderAlpha,
+                        liveContentSortAlpha = liveSortAlpha,
+                        vodContentSortAlpha = vodSortAlpha,
+                        seriesContentSortAlpha = seriesSortAlpha,
+                        onSetCategoryHidden = { type, orig, hidden ->
+                            viewModel.setCategoryHidden(type, orig, hidden)
+                        },
+                        onSetAllHidden = { type, hidden ->
+                            viewModel.setAllCategoriesHidden(type, hidden)
+                        },
+                        onRenameCategory = { type, orig, newName ->
+                            viewModel.renameCategory(type, orig, newName)
+                        },
+                        onCreateCategory = { type, name ->
+                            viewModel.createCustomCategory(type, name)
+                        },
+                        onDeleteCustomCategory = { type, name ->
+                            viewModel.deleteCustomCategory(type, name)
+                        },
+                        onMoveCategory = { type, orig, dir ->
+                            viewModel.moveCategory(type, orig, dir)
+                        },
+                        onToggleCategoryOrderAlpha = { type ->
+                            viewModel.toggleCategoryOrderAlpha(type)
+                        },
+                        onToggleContentOrderAlpha = { type ->
+                            viewModel.toggleContentSortAlpha(type)
+                        },
+                        onAddPlaylistClick = {
+                            showHideScreen = false
+                            viewModel.clearSyncError()
+                            showLoginScreen = true
+                        },
+                        onBack = { showHideScreen = false }
+                    )
                 } else {
                     when (selectedTab) {
                         MainTab.CATEGORY -> CategoriesScreen(
@@ -294,6 +356,9 @@ private fun TrioTvRoot(
                             liveCategories = liveCategories,
                             vodCategories = vodCategories,
                             seriesCategories = seriesCategories,
+                            liveDisplayNames = liveDisplayNames,
+                            vodDisplayNames = vodDisplayNames,
+                            seriesDisplayNames = seriesDisplayNames,
                             onOpenCategory = { type, category ->
                                 when (type) {
                                     StreamType.LIVE -> {
@@ -324,12 +389,17 @@ private fun TrioTvRoot(
                             channels = liveStreams,
                             totalCount = liveTotal,
                             categories = liveCategories,
+                            displayNames = liveDisplayNames,
                             selectedCategory = liveCat,
                             favoritesOnly = liveFav,
+                            sortAlpha = liveSortAlpha,
+                            viewMode = liveViewMode,
                             searchQuery = liveQuery,
                             epgNowMap = epgNowMap,
                             onCategorySelected = { viewModel.setLiveCategory(it) },
                             onToggleFavoritesOnly = { viewModel.toggleLiveFavoritesOnly() },
+                            onToggleSortAlpha = { viewModel.toggleLiveSortAlpha() },
+                            onToggleViewMode = { viewModel.toggleViewMode(StreamType.LIVE) },
                             onSearchQueryChange = { viewModel.setLiveSearch(it) },
                             onChannelClick = { ch -> viewModel.playStreamItem(ch, isLive = true) },
                             onToggleFavorite = { ch -> viewModel.toggleFavorite(ch) },
@@ -349,13 +419,16 @@ private fun TrioTvRoot(
                             movies = vodStreams,
                             totalCount = vodTotal,
                             categories = vodCategories,
+                            displayNames = vodDisplayNames,
                             selectedCategory = vodCat,
                             favoritesOnly = vodFav,
                             sortAlpha = vodSortAlpha,
+                            viewMode = vodViewMode,
                             searchQuery = vodQuery,
                             onCategorySelected = { viewModel.setVodCategory(it) },
                             onToggleFavoritesOnly = { viewModel.toggleVodFavoritesOnly() },
                             onToggleSortAlpha = { viewModel.toggleVodSortAlpha() },
+                            onToggleViewMode = { viewModel.toggleViewMode(StreamType.VOD) },
                             onSearchQueryChange = { viewModel.setVodSearch(it) },
                             onMovieClick = { movie ->
                                 viewModel.playStreamItem(
@@ -377,9 +450,11 @@ private fun TrioTvRoot(
                             seriesCards = groupedSeriesCards,
                             totalCount = groupedSeriesTotal,
                             categories = seriesCategories,
+                            displayNames = seriesDisplayNames,
                             selectedCategory = seriesCat,
                             favoritesOnly = seriesFav,
                             sortAlpha = seriesSortAlpha,
+                            viewMode = seriesViewMode,
                             searchQuery = seriesQuery,
                             selectedSeries = selectedSeries,
                             episodes = episodes,
@@ -387,6 +462,7 @@ private fun TrioTvRoot(
                             onCategorySelected = { viewModel.setSeriesCategory(it) },
                             onToggleFavoritesOnly = { viewModel.toggleSeriesFavoritesOnly() },
                             onToggleSortAlpha = { viewModel.toggleSeriesSortAlpha() },
+                            onToggleViewMode = { viewModel.toggleViewMode(StreamType.SERIES) },
                             onSearchQueryChange = { viewModel.setSeriesSearch(it) },
                             onSeriesCardClick = { card -> viewModel.openSeriesCard(card) },
                             onDismissSeriesSheet = { viewModel.dismissSeriesSheet() },
@@ -416,6 +492,7 @@ private fun TrioTvRoot(
                                 viewModel.clearSyncError()
                                 showLoginScreen = true
                             },
+                            onOpenCategoryHide = { showHideScreen = true },
                             onClearCache = { viewModel.clearCache(strings.cacheClearedMsg) },
                             onRefreshPanelInfo = { viewModel.refreshPanelInfo() }
                         )
