@@ -54,10 +54,36 @@ class IptvRepository(
         category: String,
         favoritesOnly: Boolean,
         query: String,
+        limit: Int,
+        sortAlphabetically: Boolean = false
+    ): Flow<List<StreamItemEntity>> = if (sortAlphabetically) {
+        streamDao.observeFilteredAlphaLimited(
+            playlistId = playlistId,
+            streamType = streamType,
+            category = category,
+            favoritesOnly = favoritesOnly,
+            query = query,
+            limit = limit
+        )
+    } else {
+        streamDao.observeFilteredLimited(
+            playlistId = playlistId,
+            streamType = streamType,
+            category = category,
+            favoritesOnly = favoritesOnly,
+            query = query,
+            limit = limit
+        )
+    }
+
+    fun observeSeriesRaw(
+        playlistId: Long,
+        category: String,
+        favoritesOnly: Boolean,
+        query: String,
         limit: Int
-    ): Flow<List<StreamItemEntity>> = streamDao.observeFilteredLimited(
+    ): Flow<List<StreamItemEntity>> = streamDao.observeSeriesRawLimited(
         playlistId = playlistId,
-        streamType = streamType,
         category = category,
         favoritesOnly = favoritesOnly,
         query = query,

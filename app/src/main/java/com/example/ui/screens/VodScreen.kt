@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.Icon
@@ -73,9 +74,11 @@ fun VodScreen(
     categories: List<CategoryCount>,
     selectedCategory: String,
     favoritesOnly: Boolean,
+    sortAlpha: Boolean,
     searchQuery: String,
     onCategorySelected: (String) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
+    onToggleSortAlpha: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onMovieClick: (StreamItemEntity) -> Unit,
     onToggleFavorite: (StreamItemEntity) -> Unit,
@@ -133,6 +136,24 @@ fun VodScreen(
                     color = accent.primary,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 12.sp
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (sortAlpha) accent.activeCardBg else ObsidianSurface)
+                    .border(1.dp, if (sortAlpha) accent.primary else ObsidianBorder, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onToggleSortAlpha)
+                    .testTag("vod_sort_alpha_toggle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SortByAlpha,
+                    contentDescription = "A-Z",
+                    tint = if (sortAlpha) accent.primary else TextPrimary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
@@ -233,6 +254,7 @@ fun VodScreen(
 @Composable
 fun PosterItemCard(
     item: StreamItemEntity,
+    badgeText: String = "",
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
@@ -284,17 +306,19 @@ fun PosterItemCard(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
             )
 
-            if (item.rating.isNotBlank()) {
+            val topBadge = badgeText.ifBlank { if (item.rating.isNotBlank()) "★ ${item.rating}" else "" }
+            if (topBadge.isNotBlank()) {
                 Text(
-                    text = "★ ${item.rating}",
+                    text = topBadge,
                     color = accent.primary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.75f))
+                        .background(Color.Black.copy(alpha = 0.8f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }

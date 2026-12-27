@@ -60,6 +60,51 @@ interface StreamDao {
 
     @Query(
         """
+        SELECT * FROM streams
+        WHERE playlistId = :playlistId
+          AND streamType = :streamType
+          AND (:category = '' OR groupName = :category)
+          AND (:favoritesOnly = 0 OR isFavorite = 1)
+          AND (:query = '' OR name LIKE '%' || :query || '%' OR groupName LIKE '%' || :query || '%')
+        ORDER BY name COLLATE NOCASE ASC, orderIndex ASC
+        LIMIT :limit
+        """
+    )
+    fun observeFilteredAlphaLimited(
+        playlistId: Long,
+        streamType: StreamType,
+        category: String,
+        favoritesOnly: Boolean,
+        query: String,
+        limit: Int
+    ): Flow<List<StreamItemEntity>>
+
+    /**
+     * Loads series items for the active category/search so M3U episodes are grouped cleanly
+     * into unique Series -> Seasons -> Episodes cards without duplicates or mixing.
+     */
+    @Query(
+        """
+        SELECT * FROM streams
+        WHERE playlistId = :playlistId
+          AND streamType = 'SERIES'
+          AND (:category = '' OR groupName = :category)
+          AND (:favoritesOnly = 0 OR isFavorite = 1)
+          AND (:query = '' OR name LIKE '%' || :query || '%' OR groupName LIKE '%' || :query || '%')
+        ORDER BY groupName COLLATE NOCASE ASC, name COLLATE NOCASE ASC, orderIndex ASC
+        LIMIT :limit
+        """
+    )
+    fun observeSeriesRawLimited(
+        playlistId: Long,
+        category: String,
+        favoritesOnly: Boolean,
+        query: String,
+        limit: Int
+    ): Flow<List<StreamItemEntity>>
+
+    @Query(
+        """
         SELECT groupName, COUNT(*) as count
         FROM streams
         WHERE playlistId = :playlistId AND streamType = :streamType

@@ -15,6 +15,8 @@ import com.example.data.local.StreamItemEntity
 import com.example.data.local.StreamType
 import com.example.data.local.SyncProgress
 import com.example.data.local.UserPreferences
+import com.example.data.remote.GroupedSeriesCard
+import com.example.data.remote.SeriesGrouper
 import com.example.data.repository.IptvRepository
 import com.example.player.PlayerTelemetry
 import com.example.player.TrackOption
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class TrioViewModel(
@@ -70,12 +73,15 @@ class TrioViewModel(
     private val vodCategory = MutableStateFlow("")
     private val vodFavoritesOnly = MutableStateFlow(false)
     private val vodSearch = MutableStateFlow("")
+    private val vodSortAlpha = MutableStateFlow(true)
     private val vodLimit = MutableStateFlow(PAGE_SIZE)
 
     private val seriesCategory = MutableStateFlow("")
     private val seriesFavoritesOnly = MutableStateFlow(false)
     private val seriesSearch = MutableStateFlow("")
-    private val seriesLimit = MutableStateFlow(PAGE_SIZE)
+    private val seriesSortAlpha = MutableStateFlow(true)
+    private val seriesRawLimit = MutableStateFlow(SERIES_RAW_FETCH_LIMIT)
+    private val seriesDisplayLimit = MutableStateFlow(PAGE_SIZE)
 
     val selectedLiveCategory: StateFlow<String> = liveCategory.asStateFlow()
     val isLiveFavoritesOnly: StateFlow<Boolean> = liveFavoritesOnly.asStateFlow()
@@ -84,10 +90,12 @@ class TrioViewModel(
     val selectedVodCategory: StateFlow<String> = vodCategory.asStateFlow()
     val isVodFavoritesOnly: StateFlow<Boolean> = vodFavoritesOnly.asStateFlow()
     val vodSearchQuery: StateFlow<String> = vodSearch.asStateFlow()
+    val isVodSortAlpha: StateFlow<Boolean> = vodSortAlpha.asStateFlow()
 
     val selectedSeriesCategory: StateFlow<String> = seriesCategory.asStateFlow()
     val isSeriesFavoritesOnly: StateFlow<Boolean> = seriesFavoritesOnly.asStateFlow()
     val seriesSearchQuery: StateFlow<String> = seriesSearch.asStateFlow()
+    val isSeriesSortAlpha: StateFlow<Boolean> = seriesSortAlpha.asStateFlow()
 
     val liveStreams: StateFlow<List<StreamItemEntity>> = combine(
         activePlaylistId,
@@ -95,44 +103,62 @@ class TrioViewModel(
         liveFavoritesOnly,
         liveSearch.debounce(160L),
         liveLimit
-    ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim) }
+    ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, false) }
         .distinctUntilChanged()
         .flatMapLatest { f ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.LIVE, f.category, f.favoritesOnly, f.query, f.limit)
+            else repository.observeStreams(f.playlistId, StreamType.LIVE, f.category, f.favoritesOnly, f.query, f.limit, false)
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val vodStreams: StateFlow<List<StreamItemEntity>> = combine(
-        activePlaylistId,
-        vodCategory,
-        vodFavoritesOnly,
-        vodSearch.debounce(160L),
-        vodLimit
-    ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim) }
+        combine(
+            activePlaylistId,
+            vodCategory,
+            vodFavoritesOnly,
+            vodSearch.debounce(160L),
+            vodLimit
+        ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, true) },
+        vodSortAlpha
+    ) { params, sortAlpha -> params.copy(sortAlpha = sortAlpha) }
         .distinctUntilChanged()
         .flatMapLatest { f ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.VOD, f.category, f.favoritesOnly, f.query, f.limit)
+            else repository.observeStreams(f.playlistId, StreamType.VOD, f.category, f.favoritesOnly, f.query, f.limit, f.sortAlpha)
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val seriesStreams: StateFlow<List<StreamItemEntity>> = combine(
-        activePlaylistId,
-        seriesCategory,
-        seriesFavoritesOnly,
-        seriesSearch.debounce(160L),
-        seriesLimit
-    ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim) }
+    private val allGroupedSeries: StateFlow<List<GroupedSeriesCard>> = combine(
+        combine(
+            activePlaylistId,
+            seriesCategory,
+            seriesFavoritesOnly,
+            seriesSearch.debounce(160L),
+            seriesRawLimit
+        ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, true) },
+        seriesSortAlpha
+    ) { params, sortAlpha -> params.copy(sortAlpha = sortAlpha) }
         .distinctUntilChanged()
         .flatMapLatest { f ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.SERIES, f.category, f.favoritesOnly, f.query, f.limit)
+            else repository.observeSeriesRaw(f.playlistId, f.category, f.favoritesOnly, f.query, f.limit)
+                .map { rawItems -> SeriesGrouper.groupSeries(rawItems, f.sortAlpha) }
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val groupedSeriesCards: StateFlow<List<GroupedSeriesCard>> = combine(
+        allGroupedSeries,
+        seriesDisplayLimit
+    ) { cards, limit ->
+        if (cards.size <= limit) cards else cards.take(limit)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val groupedSeriesTotalCount: StateFlow<Int> = allGroupedSeries
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val liveCategories: StateFlow<List<CategoryCount>> = activePlaylistId
         .flatMapLatest { pid ->
@@ -259,6 +285,11 @@ class TrioViewModel(
         vodLimit.value = PAGE_SIZE
     }
 
+    fun toggleVodSortAlpha() {
+        vodSortAlpha.value = !vodSortAlpha.value
+        vodLimit.value = PAGE_SIZE
+    }
+
     fun setVodSearch(q: String) {
         vodSearch.value = q
         vodLimit.value = PAGE_SIZE
@@ -273,31 +304,64 @@ class TrioViewModel(
 
     fun setSeriesCategory(category: String) {
         seriesCategory.value = category
-        seriesLimit.value = PAGE_SIZE
+        seriesDisplayLimit.value = PAGE_SIZE
     }
 
     fun toggleSeriesFavoritesOnly() {
         seriesFavoritesOnly.value = !seriesFavoritesOnly.value
-        seriesLimit.value = PAGE_SIZE
+        seriesDisplayLimit.value = PAGE_SIZE
+    }
+
+    fun toggleSeriesSortAlpha() {
+        seriesSortAlpha.value = !seriesSortAlpha.value
+        seriesDisplayLimit.value = PAGE_SIZE
     }
 
     fun setSeriesSearch(q: String) {
         seriesSearch.value = q
-        seriesLimit.value = PAGE_SIZE
+        seriesDisplayLimit.value = PAGE_SIZE
     }
 
     fun loadMoreSeries() {
-        val current = seriesLimit.value
-        if (seriesStreams.value.size >= current) {
-            seriesLimit.value = current + PAGE_SIZE
+        val current = seriesDisplayLimit.value
+        if (groupedSeriesCards.value.size >= current) {
+            seriesDisplayLimit.value = current + PAGE_SIZE
         }
     }
 
-    fun playStreamItem(item: StreamItemEntity, isLive: Boolean) {
+    /**
+     * Plays Live/VOD stream immediately. Calls onOpenPlayer synchronously on Main right when playback begins
+     * so FullscreenPlayerScreen never races with an empty URL.
+     */
+    fun playStreamItem(
+        item: StreamItemEntity,
+        isLive: Boolean,
+        onOpenPlayer: () -> Unit = {}
+    ) {
+        if (!item.streamUrl.startsWith("stalker://")) {
+            playerEngine.playStream(
+                streamId = item.id,
+                title = item.name,
+                url = item.streamUrl,
+                isLive = isLive,
+                userAgent = item.userAgent,
+                referrer = item.referrer
+            )
+            onOpenPlayer()
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { repository.markPlayed(item.id) }
+                if (isLive) {
+                    runCatching { repository.fetchShortEpgForChannel(item) }
+                }
+            }
+            return
+        }
+
+        // Stalker links need dynamic create_link first
         viewModelScope.launch {
             try {
                 val playableUrl = repository.resolvePlayableUrl(item)
-                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     playerEngine.playStream(
                         streamId = item.id,
                         title = item.name,
@@ -306,32 +370,33 @@ class TrioViewModel(
                         userAgent = item.userAgent,
                         referrer = item.referrer
                     )
+                    onOpenPlayer()
                 }
-                launch(Dispatchers.IO) {
-                    runCatching { repository.markPlayed(item.id) }
-                    if (isLive) {
-                        runCatching { repository.fetchShortEpgForChannel(item) }
-                    }
-                }
+                launch(Dispatchers.IO) { runCatching { repository.markPlayed(item.id) } }
             } catch (t: Throwable) {
                 _snackbarEvents.emit(t.message ?: "Yayın açılamadı")
             }
         }
     }
 
-    fun openSeries(series: StreamItemEntity) {
-        _selectedSeries.value = series
+    /**
+     * Always opens the clean Season -> Episode Sheet for BOTH M3U grouped series and Xtream series!
+     */
+    fun openSeriesCard(card: GroupedSeriesCard) {
+        _selectedSeries.value = card.representative
+        if (!card.isXtreamSeries) {
+            // M3U series: episodes are already parsed, grouped, and sorted by season & episode!
+            _episodesLoading.value = false
+            _episodes.value = card.episodes
+            return
+        }
+
         _episodes.value = emptyList()
         _episodesLoading.value = true
         viewModelScope.launch {
             try {
-                val list = repository.fetchSeriesEpisodes(series)
-                if (list.isEmpty() && series.streamUrl.isNotBlank()) {
-                    _selectedSeries.value = null
-                    playStreamItem(series, isLive = false)
-                } else {
-                    _episodes.value = list
-                }
+                val list = repository.fetchSeriesEpisodes(card.representative)
+                _episodes.value = list.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
             } catch (t: Throwable) {
                 _snackbarEvents.emit(t.message ?: "Bölümler yüklenemedi")
             } finally {
@@ -345,7 +410,11 @@ class TrioViewModel(
         _episodes.value = emptyList()
     }
 
-    fun playEpisode(series: StreamItemEntity, episode: SeriesEpisode) {
+    fun playEpisode(
+        series: StreamItemEntity,
+        episode: SeriesEpisode,
+        onOpenPlayer: () -> Unit = {}
+    ) {
         _selectedSeries.value = null
         playerEngine.playStream(
             streamId = series.id,
@@ -353,6 +422,11 @@ class TrioViewModel(
             url = episode.streamUrl,
             isLive = false
         )
+        onOpenPlayer()
+    }
+
+    fun stopPlayback() {
+        playerEngine.stop()
     }
 
     fun toggleFavorite(stream: StreamItemEntity) {
@@ -561,7 +635,7 @@ class TrioViewModel(
         seriesCategory.value = ""
         seriesSearch.value = ""
         seriesFavoritesOnly.value = false
-        seriesLimit.value = PAGE_SIZE
+        seriesDisplayLimit.value = PAGE_SIZE
     }
 
     private data class FilterParams(
@@ -569,7 +643,8 @@ class TrioViewModel(
         val category: String,
         val favoritesOnly: Boolean,
         val query: String,
-        val limit: Int
+        val limit: Int,
+        val sortAlpha: Boolean
     )
 
     class Factory(
@@ -584,5 +659,6 @@ class TrioViewModel(
 
     companion object {
         const val PAGE_SIZE = 200
+        const val SERIES_RAW_FETCH_LIMIT = 15_000
     }
 }

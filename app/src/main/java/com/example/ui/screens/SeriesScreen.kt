@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +41,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.CategoryCount
 import com.example.data.local.SeriesEpisode
 import com.example.data.local.StreamItemEntity
+import com.example.data.remote.GroupedSeriesCard
 import com.example.ui.components.CategoryPickerSheet
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -71,19 +74,21 @@ import com.example.ui.theme.TextTertiary
 @Composable
 fun SeriesScreen(
     hasActivePlaylist: Boolean,
-    seriesList: List<StreamItemEntity>,
+    seriesCards: List<GroupedSeriesCard>,
     totalCount: Int,
     categories: List<CategoryCount>,
     selectedCategory: String,
     favoritesOnly: Boolean,
+    sortAlpha: Boolean,
     searchQuery: String,
     selectedSeries: StreamItemEntity?,
     episodes: List<SeriesEpisode>,
     episodesLoading: Boolean,
     onCategorySelected: (String) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
+    onToggleSortAlpha: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onSeriesClick: (StreamItemEntity) -> Unit,
+    onSeriesCardClick: (GroupedSeriesCard) -> Unit,
     onDismissSeriesSheet: () -> Unit,
     onEpisodeClick: (StreamItemEntity, SeriesEpisode) -> Unit,
     onToggleFavorite: (StreamItemEntity) -> Unit,
@@ -147,6 +152,24 @@ fun SeriesScreen(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(12.dp))
+                    .background(if (sortAlpha) accent.activeCardBg else ObsidianSurface)
+                    .border(1.dp, if (sortAlpha) accent.primary else ObsidianBorder, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onToggleSortAlpha)
+                    .testTag("series_sort_alpha_toggle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SortByAlpha,
+                    contentDescription = "A-Z",
+                    tint = if (sortAlpha) accent.primary else TextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(if (favoritesOnly) accent.activeCardBg else ObsidianSurface)
                     .border(1.dp, if (favoritesOnly) accent.primary else ObsidianBorder, RoundedCornerShape(12.dp))
                     .clickable(onClick = onToggleFavoritesOnly),
@@ -193,7 +216,7 @@ fun SeriesScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (seriesList.isEmpty()) {
+        if (seriesCards.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -210,16 +233,21 @@ fun SeriesScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                itemsIndexed(seriesList, key = { _, s -> s.id }) { index, item ->
-                    if (index >= seriesList.size - 20 && seriesList.size < totalCount) {
-                        androidx.compose.runtime.LaunchedEffect(seriesList.size) {
-                            onLoadMore()
-                        }
+                itemsIndexed(seriesCards, key = { _, card -> card.key }) { index, card ->
+                    if (index >= seriesCards.size - 20 && seriesCards.size < totalCount) {
+                        LaunchedEffect(seriesCards.size) { onLoadMore() }
+                    }
+                    val badge = when {
+                        card.episodeCount > 0 && card.seasonCount > 1 -> "${card.seasonCount}S · ${card.episodeCount}B"
+                        card.episodeCount > 0 -> "${card.episodeCount} Bölüm"
+                        card.representative.rating.isNotBlank() -> "★ ${card.representative.rating}"
+                        else -> ""
                     }
                     PosterItemCard(
-                        item = item,
-                        onClick = { onSeriesClick(item) },
-                        onToggleFavorite = { onToggleFavorite(item) }
+                        item = card.representative,
+                        badgeText = badge,
+                        onClick = { onSeriesCardClick(card) },
+                        onToggleFavorite = { onToggleFavorite(card.representative) }
                     )
                 }
             }
@@ -272,9 +300,16 @@ private fun SeriesEpisodesSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
+                .padding(bottom = 28.dp)
         ) {
             Text(series.name, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (seasons.isNotEmpty()) "${seasons.size} Sezon · ${episodes.size} Bölüm" else series.groupName,
+                color = accent.primary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
             if (series.plot.isNotBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(series.plot, color = TextSecondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -307,6 +342,9 @@ private fun SeriesEpisodesSheet(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(seasons) { seasonNum ->
                         val selected = seasonNum == activeSeason
+                        val epCountInSeason = remember(episodes, seasonNum) {
+                            episodes.count { it.seasonNumber == seasonNum }
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -316,7 +354,7 @@ private fun SeriesEpisodesSheet(
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Text(
-                                text = strings.seasonLabel(seasonNum),
+                                text = "${strings.seasonLabel(seasonNum)} ($epCountInSeason)",
                                 color = if (selected) accent.primary else TextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -328,13 +366,15 @@ private fun SeriesEpisodesSheet(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 val seasonEpisodes = remember(episodes, activeSeason) {
-                    episodes.filter { it.seasonNumber == activeSeason }
+                    episodes
+                        .filter { it.seasonNumber == activeSeason }
+                        .sortedBy { it.episodeNumber }
                 }
 
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 340.dp),
+                        .heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(seasonEpisodes, key = { it.id }) { ep ->
@@ -360,7 +400,8 @@ private fun SeriesEpisodesSheet(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "${ep.episodeNumber}. ${ep.title}",
+                                    text = "${ep.episodeNumber}. Bölüm" +
+                                        if (ep.title.isNotBlank() && ep.title != "${ep.episodeNumber}. Bölüm") " · ${ep.title}" else "",
                                     color = TextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
