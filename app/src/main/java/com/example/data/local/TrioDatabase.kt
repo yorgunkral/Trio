@@ -86,6 +86,91 @@ abstract class TrioDatabase : RoomDatabase() {
     }
 
     /**
+     * Fast in-place SQL cleanup for already-saved M3U playlists so live TV channels
+     * (`.ts`, `.m3u8`, `/live/`, or extensionless URLs) are immediately moved out of
+     * VOD/SERIES back to LIVE without forcing a re-download.
+     */
+    fun reclassifyM3uStreams(playlistId: Long): Triple<Int, Int, Int>? {
+        val db = openHelper.writableDatabase
+        var changed = 0
+        db.beginTransaction()
+        try {
+            // 1. Explicit /series/ path -> SERIES
+            db.compileStatement(
+                """
+                UPDATE streams SET streamType = 'SERIES'
+                WHERE playlistId = ? AND streamType != 'SERIES'
+                  AND lower(streamUrl) LIKE '%/series/%'
+                """.trimIndent()
+            ).use { stmt ->
+                stmt.bindLong(1, playlistId)
+                changed += stmt.executeUpdateDelete()
+            }
+
+            // 2. Explicit /movie/, /movies/, /vod/ path (not /series/) -> VOD
+            db.compileStatement(
+                """
+                UPDATE streams SET streamType = 'VOD'
+                WHERE playlistId = ? AND streamType != 'VOD'
+                  AND lower(streamUrl) NOT LIKE '%/series/%'
+                  AND (
+                    lower(streamUrl) LIKE '%/movie/%'
+                    OR lower(streamUrl) LIKE '%/movies/%'
+                    OR lower(streamUrl) LIKE '%/vod/%'
+                  )
+                """.trimIndent()
+            ).use { stmt ->
+                stmt.bindLong(1, playlistId)
+                changed += stmt.executeUpdateDelete()
+            }
+
+            // 3. Explicit /live/, streaming protocols, live extensions, or non-video-file URLs -> LIVE
+            db.compileStatement(
+                """
+                UPDATE streams SET streamType = 'LIVE'
+                WHERE playlistId = ? AND streamType != 'LIVE'
+                  AND lower(streamUrl) NOT LIKE '%/series/%'
+                  AND lower(streamUrl) NOT LIKE '%/movie/%'
+                  AND lower(streamUrl) NOT LIKE '%/movies/%'
+                  AND lower(streamUrl) NOT LIKE '%/vod/%'
+                  AND (
+                    lower(streamUrl) LIKE '%/live/%'
+                    OR lower(streamUrl) LIKE 'rtmp://%'
+                    OR lower(streamUrl) LIKE 'rtsp://%'
+                    OR lower(streamUrl) LIKE 'udp://%'
+                    OR lower(streamUrl) LIKE 'mms://%'
+                    OR lower(containerExt) IN ('ts', 'm3u8', 'm3u', 'mpegts')
+                    OR lower(containerExt) NOT IN ('mp4', 'mkv', 'avi', 'mov', 'm4v', 'wmv', 'flv', 'mpg', 'mpeg', 'webm')
+                  )
+                """.trimIndent()
+            ).use { stmt ->
+                stmt.bindLong(1, playlistId)
+                changed += stmt.executeUpdateDelete()
+            }
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+
+        if (changed == 0) return null
+
+        val live = queryCount(db, playlistId, StreamType.LIVE)
+        val vod = queryCount(db, playlistId, StreamType.VOD)
+        val series = queryCount(db, playlistId, StreamType.SERIES)
+        return Triple(live, vod, series)
+    }
+
+    private fun queryCount(db: androidx.sqlite.db.SupportSQLiteDatabase, playlistId: Long, type: StreamType): Int {
+        db.query(
+            "SELECT COUNT(*) FROM streams WHERE playlistId = ? AND streamType = ?",
+            arrayOf(playlistId.toString(), type.name)
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+    }
+
+    /**
      * Triggers Room's observers once at the very end of a bulk sync so UI updates smoothly in one frame.
      */
     fun notifyStreamsChanged() {

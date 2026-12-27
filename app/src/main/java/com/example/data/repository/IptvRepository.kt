@@ -103,6 +103,32 @@ class IptvRepository(
         playlistDao.deleteIncomplete()
     }
 
+    suspend fun reclassifyExistingM3uPlaylists() = withContext(Dispatchers.IO) {
+        var anyChanged = false
+        val db = database.openHelper.readableDatabase
+        val m3uIds = ArrayList<Long>()
+        db.query("SELECT id FROM playlists WHERE isReady = 1 AND type = 'M3U'").use { cursor ->
+            while (cursor.moveToNext()) {
+                m3uIds.add(cursor.getLong(0))
+            }
+        }
+        for (pid in m3uIds) {
+            val counts = database.reclassifyM3uStreams(pid) ?: continue
+            val existing = playlistDao.getById(pid) ?: continue
+            playlistDao.update(
+                existing.copy(
+                    liveCount = counts.first,
+                    vodCount = counts.second,
+                    seriesCount = counts.third
+                )
+            )
+            anyChanged = true
+        }
+        if (anyChanged) {
+            database.notifyStreamsChanged()
+        }
+    }
+
     suspend fun setActivePlaylistId(id: Long) = prefs.setActivePlaylistId(id)
     suspend fun setLanguage(lang: AppLanguage) = prefs.setLanguage(lang)
     suspend fun setAspectRatio(mode: AspectRatioMode) = prefs.setAspectRatio(mode)
@@ -123,6 +149,27 @@ class IptvRepository(
         onProgress: (SyncProgress) -> Unit = {}
     ): PlaylistEntity = withContext(Dispatchers.IO) {
         val url = normalizeUrl(rawUrl)
+        val xtreamCreds = extractXtreamCredsFromM3uUrl(url)
+        if (xtreamCreds != null) {
+            // Try official Xtream player_api.php first for 100% accurate Live / VOD / Series separation
+            val upgraded = try {
+                addAndSyncXtream(
+                    name = name.trim().ifEmpty { "IPTV Listesi" },
+                    serverUrl = xtreamCreds.baseUrl,
+                    username = xtreamCreds.username,
+                    password = xtreamCreds.password,
+                    onProgress = onProgress
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            if (upgraded != null) {
+                return@withContext upgraded
+            }
+        }
+
         // Insert with isReady = false so Room observers stay completely silent until sync finishes
         val playlistId = playlistDao.insert(
             PlaylistEntity(
@@ -246,7 +293,46 @@ class IptvRepository(
         val playlist = playlistDao.getById(playlistId)
             ?: throw IllegalStateException("Liste bulunamadı")
         val updated = when (playlist.type) {
-            PlaylistType.M3U -> syncM3uInternal(playlist.id, playlist.url, onProgress)
+            PlaylistType.M3U -> {
+                val xtreamCreds = extractXtreamCredsFromM3uUrl(playlist.url)
+                val upgraded = if (xtreamCreds != null) {
+                    try {
+                        onProgress(SyncProgress(stage = "Hesap doğrulanıyor..."))
+                        val account = xtreamClient.authenticate(
+                            xtreamCreds.baseUrl,
+                            xtreamCreds.username,
+                            xtreamCreds.password
+                        )
+                        val synced = syncXtreamInternal(
+                            playlist.id,
+                            account.serverUrl,
+                            xtreamCreds.username,
+                            xtreamCreds.password,
+                            onProgress
+                        )
+                        val upgradedRow = synced.copy(
+                            type = PlaylistType.XTREAM,
+                            url = account.serverUrl,
+                            username = xtreamCreds.username,
+                            password = xtreamCreds.password,
+                            epgUrl = account.epgUrl,
+                            panelStatus = account.status,
+                            panelExpDate = account.expDateFormatted,
+                            panelActiveCons = account.activeCons,
+                            panelMaxCons = account.maxCons,
+                            panelServerUrl = account.serverUrl,
+                            panelTimezone = account.timezone
+                        )
+                        playlistDao.update(upgradedRow)
+                        upgradedRow
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else null
+                upgraded ?: syncM3uInternal(playlist.id, playlist.url, onProgress)
+            }
             PlaylistType.XTREAM -> {
                 onProgress(SyncProgress(stage = "Hesap doğrulanıyor..."))
                 val account = xtreamClient.authenticate(playlist.url, playlist.username, playlist.password)
@@ -488,6 +574,25 @@ class IptvRepository(
         )
         playlistDao.update(updated)
         return updated
+    }
+
+    private data class XtreamUrlCreds(
+        val baseUrl: String,
+        val username: String,
+        val password: String
+    )
+
+    private fun extractXtreamCredsFromM3uUrl(url: String): XtreamUrlCreds? {
+        if (!url.contains("/get.php", ignoreCase = true)) return null
+        return runCatching {
+            val uri = android.net.Uri.parse(url)
+            val user = uri.getQueryParameter("username")?.trim().orEmpty()
+            val pass = uri.getQueryParameter("password")?.trim().orEmpty()
+            if (user.isBlank() || pass.isBlank()) return null
+            val base = url.substringBefore("/get.php").trimEnd('/')
+            if (base.isBlank()) return null
+            XtreamUrlCreds(baseUrl = base, username = user, password = pass)
+        }.getOrNull()
     }
 
     private fun normalizeUrl(raw: String): String {

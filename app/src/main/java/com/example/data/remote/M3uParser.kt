@@ -139,14 +139,14 @@ object M3uParser {
                 } else {
                     val url = if (start == 0) rawLine.trimEnd() else rawLine.substring(start).trimEnd()
                     if (isPlayableUrl(url)) {
-                        val type = classifyStream(url, pendingGroup)
+                        val ext = extractExtension(url)
+                        val name = if (pendingName.isNotEmpty()) pendingName else url.substringAfterLast('/').take(40)
+                        val type = classifyStream(url, ext, pendingGroup, name)
                         when (type) {
                             StreamType.LIVE -> liveCount++
                             StreamType.VOD -> vodCount++
                             StreamType.SERIES -> seriesCount++
                         }
-                        val ext = extractExtension(url)
-                        val name = if (pendingName.isNotEmpty()) pendingName else url.substringAfterLast('/').take(40)
                         val isFav = if (favoriteUrls.isEmpty()) false else url in favoriteUrls
 
                         batch.add(
@@ -269,43 +269,83 @@ object M3uParser {
             url.startsWith("udp://", ignoreCase = true)
     }
 
-    private fun extractExtension(url: String): String {
-        val qIdx = url.indexOf('?')
-        val hIdx = url.indexOf('#')
-        val end = when {
-            qIdx >= 0 && hIdx >= 0 -> minOf(qIdx, hIdx)
-            qIdx >= 0 -> qIdx
-            hIdx >= 0 -> hIdx
-            else -> url.length
-        }
+    private val liveExtensions = setOf("ts", "m3u8", "m3u", "mpegts")
+    private val videoFileExtensions = setOf("mp4", "mkv", "avi", "mov", "m4v", "wmv", "flv", "mpg", "mpeg", "webm")
+
+    fun extractExtension(url: String): String {
+        val end = cleanUrlEnd(url)
+        if (end <= 0) return ""
         val dot = url.lastIndexOf('.', startIndex = end - 1)
         val slash = url.lastIndexOf('/', startIndex = end - 1)
         if (dot <= slash || dot < 0) return ""
         val extLen = end - dot - 1
-        if (extLen !in 2..5) return ""
+        if (extLen !in 2..6) return ""
         return url.substring(dot + 1, end).lowercase()
     }
 
-    private fun classifyStream(url: String, group: String): StreamType {
-        // Fast lowercase substring checks without allocating Regex per line
-        if (url.contains("/series/", ignoreCase = true) ||
-            group.contains("series", ignoreCase = true) ||
-            group.contains("dizi", ignoreCase = true)
-        ) {
+    private fun cleanUrlEnd(url: String): Int {
+        var end = url.length
+        val qIdx = url.indexOf('?')
+        if (qIdx in 0 until end) end = qIdx
+        val hIdx = url.indexOf('#')
+        if (hIdx in 0 until end) end = hIdx
+        val pIdx = url.indexOf('|')
+        if (pIdx in 0 until end) end = pIdx
+        return end
+    }
+
+    /**
+     * Strict URL-first stream classifier matching Xtream Codes `get.php` and standard M3U layouts:
+     * 1. Explicit URL path segments (`/series/`, `/movie/`, `/movies/`, `/vod/`, `/live/`) win immediately.
+     * 2. Non-HTTP live protocols (`rtmp://`, `rtsp://`, `udp://`, `mms://`) are always LIVE.
+     * 3. Live stream extensions (`.ts`, `.m3u8`, `.m3u`, `.mpegts`) are always LIVE — even when
+     *    the category name contains "Sinema", "Film", "Movies", "VOD", or "Dizi".
+     * 4. Video file extensions (`.mp4`, `.mkv`, `.avi`, `.mov`, etc.) are classified as SERIES
+     *    when group/title indicates a series/episode, otherwise VOD.
+     * 5. Extensionless URLs without `/movie/` or `/series/` default to LIVE (standard for Xtream live).
+     */
+    fun classifyStream(url: String, ext: String, group: String, name: String): StreamType {
+        val cleanEnd = cleanUrlEnd(url)
+        val path = if (cleanEnd < url.length) url.substring(0, cleanEnd) else url
+
+        if (path.contains("/series/", ignoreCase = true)) {
             return StreamType.SERIES
         }
-        if (url.contains("/movie/", ignoreCase = true) ||
-            url.endsWith(".mp4", ignoreCase = true) ||
-            url.endsWith(".mkv", ignoreCase = true) ||
-            url.endsWith(".avi", ignoreCase = true) ||
-            url.endsWith(".mov", ignoreCase = true) ||
-            group.contains("vod", ignoreCase = true) ||
-            group.contains("movie", ignoreCase = true) ||
-            group.contains("film", ignoreCase = true) ||
-            group.contains("sinema", ignoreCase = true)
+        if (path.contains("/movie/", ignoreCase = true) ||
+            path.contains("/movies/", ignoreCase = true) ||
+            path.contains("/vod/", ignoreCase = true)
         ) {
             return StreamType.VOD
         }
+        if (path.contains("/live/", ignoreCase = true)) {
+            return StreamType.LIVE
+        }
+
+        if (path.startsWith("rtmp://", ignoreCase = true) ||
+            path.startsWith("rtsp://", ignoreCase = true) ||
+            path.startsWith("udp://", ignoreCase = true) ||
+            path.startsWith("mms://", ignoreCase = true)
+        ) {
+            return StreamType.LIVE
+        }
+
+        if (ext in liveExtensions) {
+            return StreamType.LIVE
+        }
+
+        if (ext in videoFileExtensions) {
+            if (group.contains("series", ignoreCase = true) ||
+                group.contains("dizi", ignoreCase = true) ||
+                group.contains("tv show", ignoreCase = true) ||
+                group.contains("sezon", ignoreCase = true) ||
+                group.contains("season", ignoreCase = true) ||
+                SeriesGrouper.looksLikeEpisode(name)
+            ) {
+                return StreamType.SERIES
+            }
+            return StreamType.VOD
+        }
+
         return StreamType.LIVE
     }
 }

@@ -32,6 +32,15 @@ object SeriesGrouper {
     // Matches: "150. Bölüm", "Bölüm 12", "Ep 05", "EP05"
     private val epOnlyRegex = Regex("""(?i)[\s._\-:\[(]*(?:(\d{1,4})\.?\s*b[öo]l[üu]m|b[öo]l[üu]m\s*(\d{1,4})|\bep(?:isode)?\.?\s*(\d{1,4})\b).*""")
 
+    fun looksLikeEpisode(rawName: String): Boolean {
+        if (rawName.length < 4) return false
+        return sXeYRegex.containsMatchIn(rawName) ||
+            trSeasonEpisodeRegex.containsMatchIn(rawName) ||
+            enSeasonEpisodeRegex.containsMatchIn(rawName) ||
+            xFormatRegex.containsMatchIn(rawName) ||
+            epOnlyRegex.containsMatchIn(rawName)
+    }
+
     fun parse(rawName: String): ParsedEpisodeInfo {
         val cleaned = rawName.trim()
 

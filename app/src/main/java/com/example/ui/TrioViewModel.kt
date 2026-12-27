@@ -249,6 +249,7 @@ class TrioViewModel(
     init {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.cleanupIncompletePlaylists() }
+            runCatching { repository.reclassifyExistingM3uPlaylists() }
         }
         refreshCacheSize()
     }
