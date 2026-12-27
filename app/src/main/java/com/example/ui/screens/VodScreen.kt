@@ -107,6 +107,14 @@ fun VodScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val allCategoriesTotal = remember(categories) { categories.sumOf { it.count } }
+            val activeCategoryCount = remember(categories, selectedCategory, totalCount, allCategoriesTotal) {
+                if (selectedCategory.isEmpty()) {
+                    if (categories.isNotEmpty()) allCategoriesTotal else totalCount
+                } else {
+                    categories.firstOrNull { it.groupName == selectedCategory }?.count ?: 0
+                }
+            }
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -132,7 +140,7 @@ fun VodScreen(
                     )
                 }
                 Text(
-                    text = "($totalCount)",
+                    text = "($activeCategoryCount)",
                     color = accent.primary,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 12.sp
@@ -241,9 +249,12 @@ fun VodScreen(
     }
 
     if (showCategorySheet) {
+        val allSheetTotal = remember(categories, totalCount) {
+            if (categories.isNotEmpty()) categories.sumOf { it.count } else totalCount
+        }
         CategoryPickerSheet(
             categories = categories,
-            totalCount = totalCount,
+            totalCount = allSheetTotal,
             selectedCategory = selectedCategory,
             onSelectCategory = onCategorySelected,
             onDismiss = { showCategorySheet = false }

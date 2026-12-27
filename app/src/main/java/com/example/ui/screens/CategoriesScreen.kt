@@ -88,16 +88,19 @@ fun CategoriesScreen(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            val liveSum = remember(liveCategories) { liveCategories.sumOf { it.count } }
+            val vodSum = remember(vodCategories) { vodCategories.sumOf { it.count } }
+            val seriesSum = remember(seriesCategories) { seriesCategories.sumOf { it.count } }
             listOf(
-                StreamType.LIVE to strings.tabLive,
-                StreamType.VOD to strings.tabVod,
-                StreamType.SERIES to strings.tabSeries
-            ).forEach { (type, label) ->
+                Triple(StreamType.LIVE, strings.tabLive, liveSum),
+                Triple(StreamType.VOD, strings.tabVod, vodSum),
+                Triple(StreamType.SERIES, strings.tabSeries, seriesSum)
+            ).forEach { (type, label, count) ->
                 val selected = selectedType == type
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(52.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (selected) accent.activeCardBg else ObsidianSurface)
                         .then(
@@ -106,13 +109,23 @@ fun CategoriesScreen(
                         )
                         .clickable { selectedType = type }
                         .testTag("cat_segment_${type.name.lowercase()}"),
-                    contentAlignment = Alignment.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = label,
                         color = if (selected) accent.primary else TextSecondary,
                         fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = count.toString(),
+                        color = if (selected) accent.primary.copy(alpha = 0.9f) else TextSecondary.copy(alpha = 0.75f),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
                     )
                 }
             }

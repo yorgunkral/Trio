@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/trio_tv_icon_1798338767770"
+        android:drawable="@drawable/trio_tv_logo"
         android:gravity="center" />
 </layer-list>

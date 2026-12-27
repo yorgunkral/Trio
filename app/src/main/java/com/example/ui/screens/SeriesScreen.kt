@@ -255,9 +255,12 @@ fun SeriesScreen(
     }
 
     if (showCategorySheet) {
+        val allSheetTotal = remember(categories, totalCount) {
+            if (categories.isNotEmpty()) categories.sumOf { it.count } else totalCount
+        }
         CategoryPickerSheet(
             categories = categories,
-            totalCount = totalCount,
+            totalCount = allSheetTotal,
             selectedCategory = selectedCategory,
             onSelectCategory = onCategorySelected,
             onDismiss = { showCategorySheet = false }
