@@ -1,0 +1,407 @@
+package com.example
+
+import android.app.PictureInPictureParams
+import android.content.pm.ActivityInfo
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.StreamType
+import com.example.ui.TrioViewModel
+import com.example.ui.components.EngineDiagnosticsAndTracksSheet
+import com.example.ui.components.MainTab
+import com.example.ui.components.TrioBottomBar
+import com.example.ui.components.TrioTopBar
+import com.example.ui.screens.CategoriesScreen
+import com.example.ui.screens.FullscreenPlayerScreen
+import com.example.ui.screens.LiveScreen
+import com.example.ui.screens.PlaylistLoginScreen
+import com.example.ui.screens.SeriesScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.VodScreen
+import com.example.ui.strings.LocalAppStrings
+import com.example.ui.strings.stringsFor
+import com.example.ui.theme.LocalTrioAccent
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TrioTvTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: TrioViewModel by viewModels {
+        val container = (application as TrioTvApp).container
+        TrioViewModel.Factory(container.repository, container.playerEngine)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        setContent {
+            val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+            val appStrings = remember(prefs.language) { stringsFor(prefs.language) }
+
+            TrioTvTheme(accentTheme = prefs.accentTheme) {
+                CompositionLocalProvider(LocalAppStrings provides appStrings) {
+                    TrioTvRoot(
+                        viewModel = viewModel,
+                        onFullscreenChanged = { fullscreen -> updateSystemBarsAndOrientation(fullscreen) },
+                        onEnterPip = { enterPipIfSupported() }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isInPictureInPictureMode && !isChangingConfigurations) {
+            // Pause playback cleanly when app goes to background (not during PiP/rotation)
+            viewModel.playerEngine.exoPlayer.pause()
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) {
+            viewModel.playerEngine.release()
+        }
+    }
+
+    private fun updateSystemBarsAndOrientation(fullscreen: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (fullscreen) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun enterPipIfSupported() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrioTvRoot(
+    viewModel: TrioViewModel,
+    onFullscreenChanged: (Boolean) -> Unit,
+    onEnterPip: () -> Unit
+) {
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val activePlaylistId by viewModel.activePlaylistId.collectAsStateWithLifecycle()
+    val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
+    val liveStreams by viewModel.liveStreams.collectAsStateWithLifecycle()
+    val vodStreams by viewModel.vodStreams.collectAsStateWithLifecycle()
+    val seriesStreams by viewModel.seriesStreams.collectAsStateWithLifecycle()
+    val liveCategories by viewModel.liveCategories.collectAsStateWithLifecycle()
+    val vodCategories by viewModel.vodCategories.collectAsStateWithLifecycle()
+    val seriesCategories by viewModel.seriesCategories.collectAsStateWithLifecycle()
+    val liveTotal by viewModel.liveTotalCount.collectAsStateWithLifecycle()
+    val vodTotal by viewModel.vodTotalCount.collectAsStateWithLifecycle()
+    val seriesTotal by viewModel.seriesTotalCount.collectAsStateWithLifecycle()
+    val liveCat by viewModel.selectedLiveCategory.collectAsStateWithLifecycle()
+    val liveFav by viewModel.isLiveFavoritesOnly.collectAsStateWithLifecycle()
+    val liveQuery by viewModel.liveSearchQuery.collectAsStateWithLifecycle()
+    val vodCat by viewModel.selectedVodCategory.collectAsStateWithLifecycle()
+    val vodFav by viewModel.isVodFavoritesOnly.collectAsStateWithLifecycle()
+    val vodQuery by viewModel.vodSearchQuery.collectAsStateWithLifecycle()
+    val seriesCat by viewModel.selectedSeriesCategory.collectAsStateWithLifecycle()
+    val seriesFav by viewModel.isSeriesFavoritesOnly.collectAsStateWithLifecycle()
+    val seriesQuery by viewModel.seriesSearchQuery.collectAsStateWithLifecycle()
+    val epgNowMap by viewModel.epgNowMap.collectAsStateWithLifecycle()
+    val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val syncError by viewModel.syncError.collectAsStateWithLifecycle()
+    val cacheSize by viewModel.cacheSize.collectAsStateWithLifecycle()
+    val panelDetails by viewModel.panelDetails.collectAsStateWithLifecycle()
+    val selectedSeries by viewModel.selectedSeries.collectAsStateWithLifecycle()
+    val episodes by viewModel.episodes.collectAsStateWithLifecycle()
+    val episodesLoading by viewModel.episodesLoading.collectAsStateWithLifecycle()
+
+    val strings = LocalAppStrings.current
+    val accent = LocalTrioAccent.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var selectedTab by remember { mutableStateOf(MainTab.LIVE) }
+    var showLoginScreen by remember { mutableStateOf(false) }
+    var isFullscreen by remember { mutableStateOf(false) }
+    var showTracksSheet by remember { mutableStateOf(false) }
+
+    val hasActivePlaylist = activePlaylistId > 0L
+
+    LaunchedEffect(Unit) {
+        viewModel.snackbarEvents.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(isFullscreen) {
+        onFullscreenChanged(isFullscreen)
+    }
+
+    if (isFullscreen) {
+        FullscreenPlayerScreen(
+            engine = viewModel.playerEngine,
+            telemetry = telemetry,
+            aspectRatioMode = prefs.aspectRatio,
+            onExitFullscreen = { isFullscreen = false },
+            onCycleAspectRatio = { viewModel.cycleAspectRatio() },
+            onOpenTracksSheet = { showTracksSheet = true },
+            onEnterPip = onEnterPip,
+            onAddPlaylistClick = {
+                isFullscreen = false
+                showLoginScreen = true
+            }
+        )
+    } else {
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianBg),
+            containerColor = ObsidianBg,
+            topBar = {
+                TrioTopBar(
+                    showBackButton = showLoginScreen,
+                    onBackClick = {
+                        viewModel.clearSyncError()
+                        showLoginScreen = false
+                    }
+                )
+            },
+            bottomBar = {
+                if (!showLoginScreen) {
+                    TrioBottomBar(
+                        selectedTab = selectedTab,
+                        onTabSelected = { tab ->
+                            selectedTab = tab
+                            if (tab == MainTab.SETTINGS) {
+                                viewModel.refreshCacheSize()
+                                viewModel.refreshPanelInfo()
+                            }
+                        }
+                    )
+                }
+            },
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = ObsidianElevated,
+                        contentColor = TextPrimary,
+                        actionColor = accent.primary
+                    )
+                }
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (showLoginScreen) {
+                    PlaylistLoginScreen(
+                        playlists = playlists,
+                        activePlaylistId = activePlaylistId,
+                        isSyncing = isSyncing,
+                        errorMessage = syncError,
+                        onSubmitM3u = { name, url ->
+                            viewModel.addM3uPlaylist(name, url) {
+                                showLoginScreen = false
+                                selectedTab = MainTab.LIVE
+                            }
+                        },
+                        onSubmitXtream = { name, url, user, pass ->
+                            viewModel.addXtreamPlaylist(name, url, user, pass) {
+                                showLoginScreen = false
+                                selectedTab = MainTab.LIVE
+                            }
+                        },
+                        onSubmitStalker = { name, portal, mac ->
+                            viewModel.addStalkerPlaylist(name, portal, mac) {
+                                showLoginScreen = false
+                                selectedTab = MainTab.LIVE
+                            }
+                        },
+                        onActivatePlaylist = { playlist ->
+                            viewModel.activatePlaylist(playlist) {
+                                showLoginScreen = false
+                                selectedTab = MainTab.LIVE
+                            }
+                        },
+                        onRefreshPlaylist = { playlist -> viewModel.refreshPlaylist(playlist) },
+                        onDeletePlaylist = { playlist -> viewModel.deletePlaylist(playlist) },
+                        onBack = {
+                            viewModel.clearSyncError()
+                            showLoginScreen = false
+                        }
+                    )
+                } else {
+                    when (selectedTab) {
+                        MainTab.CATEGORY -> CategoriesScreen(
+                            hasActivePlaylist = hasActivePlaylist,
+                            liveCategories = liveCategories,
+                            vodCategories = vodCategories,
+                            seriesCategories = seriesCategories,
+                            onOpenCategory = { type, category ->
+                                when (type) {
+                                    StreamType.LIVE -> {
+                                        viewModel.setLiveCategory(category)
+                                        selectedTab = MainTab.LIVE
+                                    }
+                                    StreamType.VOD -> {
+                                        viewModel.setVodCategory(category)
+                                        selectedTab = MainTab.VOD
+                                    }
+                                    StreamType.SERIES -> {
+                                        viewModel.setSeriesCategory(category)
+                                        selectedTab = MainTab.SERIES
+                                    }
+                                }
+                            },
+                            onAddPlaylistClick = {
+                                viewModel.clearSyncError()
+                                showLoginScreen = true
+                            }
+                        )
+
+                        MainTab.LIVE -> LiveScreen(
+                            engine = viewModel.playerEngine,
+                            telemetry = telemetry,
+                            aspectRatioMode = prefs.aspectRatio,
+                            hasActivePlaylist = hasActivePlaylist,
+                            channels = liveStreams,
+                            totalCount = liveTotal,
+                            categories = liveCategories,
+                            selectedCategory = liveCat,
+                            favoritesOnly = liveFav,
+                            searchQuery = liveQuery,
+                            epgNowMap = epgNowMap,
+                            onCategorySelected = { viewModel.setLiveCategory(it) },
+                            onToggleFavoritesOnly = { viewModel.toggleLiveFavoritesOnly() },
+                            onSearchQueryChange = { viewModel.setLiveSearch(it) },
+                            onChannelClick = { ch -> viewModel.playStreamItem(ch, isLive = true) },
+                            onToggleFavorite = { ch -> viewModel.toggleFavorite(ch) },
+                            onToggleFullscreen = { isFullscreen = true },
+                            onCycleAspectRatio = { viewModel.cycleAspectRatio() },
+                            onOpenTracksSheet = { showTracksSheet = true },
+                            onEnterPip = onEnterPip,
+                            onAddPlaylistClick = {
+                                viewModel.clearSyncError()
+                                showLoginScreen = true
+                            }
+                        )
+
+                        MainTab.VOD -> VodScreen(
+                            hasActivePlaylist = hasActivePlaylist,
+                            movies = vodStreams,
+                            totalCount = vodTotal,
+                            categories = vodCategories,
+                            selectedCategory = vodCat,
+                            favoritesOnly = vodFav,
+                            searchQuery = vodQuery,
+                            onCategorySelected = { viewModel.setVodCategory(it) },
+                            onToggleFavoritesOnly = { viewModel.toggleVodFavoritesOnly() },
+                            onSearchQueryChange = { viewModel.setVodSearch(it) },
+                            onMovieClick = { movie ->
+                                viewModel.playStreamItem(movie, isLive = false)
+                                isFullscreen = true
+                            },
+                            onToggleFavorite = { movie -> viewModel.toggleFavorite(movie) },
+                            onAddPlaylistClick = {
+                                viewModel.clearSyncError()
+                                showLoginScreen = true
+                            }
+                        )
+
+                        MainTab.SERIES -> SeriesScreen(
+                            hasActivePlaylist = hasActivePlaylist,
+                            seriesList = seriesStreams,
+                            totalCount = seriesTotal,
+                            categories = seriesCategories,
+                            selectedCategory = seriesCat,
+                            favoritesOnly = seriesFav,
+                            searchQuery = seriesQuery,
+                            selectedSeries = selectedSeries,
+                            episodes = episodes,
+                            episodesLoading = episodesLoading,
+                            onCategorySelected = { viewModel.setSeriesCategory(it) },
+                            onToggleFavoritesOnly = { viewModel.toggleSeriesFavoritesOnly() },
+                            onSearchQueryChange = { viewModel.setSeriesSearch(it) },
+                            onSeriesClick = { series -> viewModel.openSeries(series) },
+                            onDismissSeriesSheet = { viewModel.dismissSeriesSheet() },
+                            onEpisodeClick = { series, ep ->
+                                viewModel.playEpisode(series, ep)
+                                isFullscreen = true
+                            },
+                            onToggleFavorite = { series -> viewModel.toggleFavorite(series) },
+                            onAddPlaylistClick = {
+                                viewModel.clearSyncError()
+                                showLoginScreen = true
+                            }
+                        )
+
+                        MainTab.SETTINGS -> SettingsScreen(
+                            preferences = prefs,
+                            cacheSizeLabel = cacheSize,
+                            panelDetails = panelDetails,
+                            onSelectLanguage = { viewModel.setLanguage(it) },
+                            onSelectAspectRatio = { viewModel.setAspectRatio(it) },
+                            onSelectTheme = { viewModel.setAccentTheme(it) },
+                            onOpenPlaylistsLogin = {
+                                viewModel.clearSyncError()
+                                showLoginScreen = true
+                            },
+                            onClearCache = { viewModel.clearCache(strings.cacheClearedMsg) },
+                            onRefreshPanelInfo = { viewModel.refreshPanelInfo() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showTracksSheet) {
+        EngineDiagnosticsAndTracksSheet(
+            telemetry = telemetry,
+            onSelectAudio = { viewModel.selectAudioTrack(it) },
+            onSelectSubtitle = { viewModel.selectSubtitleTrack(it) },
+            onDismiss = { showTracksSheet = false }
+        )
+    }
+}

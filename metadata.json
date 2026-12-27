@@ -1,0 +1,6 @@
+{
+  "name": "Trio TV",
+  "description": "High-performance unified IPTV player supporting M3U, Xtream Codes, and Stalker portals with fast Media3 ExoPlayer engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

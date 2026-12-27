@@ -1,0 +1,114 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface PlaylistDao {
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
+    fun observeById(id: Long): Flow<PlaylistEntity?>
+
+    @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): PlaylistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(playlist: PlaylistEntity): Long
+
+    @Update
+    suspend fun update(playlist: PlaylistEntity)
+
+    @Query("DELETE FROM playlists WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface StreamDao {
+    @Query(
+        """
+        SELECT * FROM streams
+        WHERE playlistId = :playlistId
+          AND streamType = :streamType
+          AND (:category = '' OR groupName = :category)
+          AND (:favoritesOnly = 0 OR isFavorite = 1)
+          AND (:query = '' OR name LIKE '%' || :query || '%' OR groupName LIKE '%' || :query || '%')
+        ORDER BY orderIndex ASC, id ASC
+        """
+    )
+    fun observeFiltered(
+        playlistId: Long,
+        streamType: StreamType,
+        category: String,
+        favoritesOnly: Boolean,
+        query: String
+    ): Flow<List<StreamItemEntity>>
+
+    @Query(
+        """
+        SELECT groupName, COUNT(*) as count
+        FROM streams
+        WHERE playlistId = :playlistId AND streamType = :streamType
+        GROUP BY groupName
+        ORDER BY groupName COLLATE NOCASE ASC
+        """
+    )
+    fun observeCategories(playlistId: Long, streamType: StreamType): Flow<List<CategoryCount>>
+
+    @Query("SELECT COUNT(*) FROM streams WHERE playlistId = :playlistId AND streamType = :streamType")
+    fun observeCount(playlistId: Long, streamType: StreamType): Flow<Int>
+
+    @Query("SELECT * FROM streams WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): StreamItemEntity?
+
+    @Query("SELECT remoteId FROM streams WHERE playlistId = :playlistId AND streamType = :streamType AND isFavorite = 1")
+    suspend fun getFavoriteRemoteIds(playlistId: Long, streamType: StreamType): List<String>
+
+    @Query("SELECT streamUrl FROM streams WHERE playlistId = :playlistId AND isFavorite = 1")
+    suspend fun getFavoriteUrls(playlistId: Long): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<StreamItemEntity>)
+
+    @Query("UPDATE streams SET isFavorite = :isFavorite WHERE id = :id")
+    suspend fun setFavorite(id: Long, isFavorite: Boolean)
+
+    @Query("UPDATE streams SET lastPlayedAt = :timestamp WHERE id = :id")
+    suspend fun updateLastPlayed(id: Long, timestamp: Long)
+
+    @Query("DELETE FROM streams WHERE playlistId = :playlistId")
+    suspend fun deleteByPlaylist(playlistId: Long)
+
+    @Query("DELETE FROM streams WHERE playlistId = :playlistId AND streamType = :streamType")
+    suspend fun deleteByPlaylistAndType(playlistId: Long, streamType: StreamType)
+}
+
+@Dao
+interface EpgDao {
+    @Query(
+        """
+        SELECT * FROM epg_programs
+        WHERE playlistId = :playlistId
+          AND endMillis > :nowMillis
+        ORDER BY startMillis ASC
+        """
+    )
+    fun observeUpcoming(playlistId: Long, nowMillis: Long): Flow<List<EpgProgramEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(programs: List<EpgProgramEntity>)
+
+    @Query("DELETE FROM epg_programs WHERE playlistId = :playlistId")
+    suspend fun deleteByPlaylist(playlistId: Long)
+
+    @Query("DELETE FROM epg_programs WHERE playlistId = :playlistId AND channelKey = :channelKey")
+    suspend fun deleteByChannel(playlistId: Long, channelKey: String)
+
+    @Query("DELETE FROM epg_programs WHERE endMillis < :cutoffMillis")
+    suspend fun deleteExpired(cutoffMillis: Long)
+}

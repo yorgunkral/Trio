@@ -1,0 +1,374 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.local.CategoryCount
+import com.example.data.local.SeriesEpisode
+import com.example.data.local.StreamItemEntity
+import com.example.ui.components.CategoryPickerSheet
+import com.example.ui.strings.LocalAppStrings
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalTrioAccent
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.ObsidianInput
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TextTertiary
+
+@Composable
+fun SeriesScreen(
+    hasActivePlaylist: Boolean,
+    seriesList: List<StreamItemEntity>,
+    totalCount: Int,
+    categories: List<CategoryCount>,
+    selectedCategory: String,
+    favoritesOnly: Boolean,
+    searchQuery: String,
+    selectedSeries: StreamItemEntity?,
+    episodes: List<SeriesEpisode>,
+    episodesLoading: Boolean,
+    onCategorySelected: (String) -> Unit,
+    onToggleFavoritesOnly: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onSeriesClick: (StreamItemEntity) -> Unit,
+    onDismissSeriesSheet: () -> Unit,
+    onEpisodeClick: (StreamItemEntity, SeriesEpisode) -> Unit,
+    onToggleFavorite: (StreamItemEntity) -> Unit,
+    onAddPlaylistClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalTrioAccent.current
+    val strings = LocalAppStrings.current
+    var showCategorySheet by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp)
+            .padding(top = 12.dp)
+    ) {
+        if (!hasActivePlaylist) {
+            EmptyPlaylistPlaceholder(onAddPlaylistClick = onAddPlaylistClick)
+            return
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.activeCardBg)
+                    .border(1.5.dp, accent.primary, RoundedCornerShape(12.dp))
+                    .clickable { showCategorySheet = true }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.Menu, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = selectedCategory.ifEmpty { strings.all },
+                        color = accent.primary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = "($totalCount)",
+                    color = accent.primary,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 12.sp
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (favoritesOnly) accent.activeCardBg else ObsidianSurface)
+                    .border(1.dp, if (favoritesOnly) accent.primary else ObsidianBorder, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onToggleFavoritesOnly),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (favoritesOnly) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    contentDescription = strings.favoritesOnly,
+                    tint = if (favoritesOnly) accent.primary else TextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onSearchQueryChange("") }) {
+                        Icon(Icons.Rounded.Close, contentDescription = null, tint = TextSecondary)
+                    }
+                }
+            },
+            placeholder = { Text(strings.searchHint, color = TextTertiary, fontSize = 13.sp) },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = ObsidianInput,
+                unfocusedContainerColor = ObsidianInput,
+                focusedBorderColor = accent.primary,
+                unfocusedBorderColor = ObsidianBorder,
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary,
+                cursorColor = accent.primary
+            ),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("series_search_input")
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (seriesList.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(strings.noSeriesFound, color = TextSecondary, fontSize = 14.sp)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 112.dp),
+                contentPadding = PaddingValues(bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(seriesList, key = { it.id }) { item ->
+                    PosterItemCard(
+                        item = item,
+                        onClick = { onSeriesClick(item) },
+                        onToggleFavorite = { onToggleFavorite(item) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCategorySheet) {
+        CategoryPickerSheet(
+            categories = categories,
+            totalCount = totalCount,
+            selectedCategory = selectedCategory,
+            onSelectCategory = onCategorySelected,
+            onDismiss = { showCategorySheet = false }
+        )
+    }
+
+    if (selectedSeries != null) {
+        SeriesEpisodesSheet(
+            series = selectedSeries,
+            episodes = episodes,
+            isLoading = episodesLoading,
+            onEpisodeClick = { ep -> onEpisodeClick(selectedSeries, ep) },
+            onDismiss = onDismissSeriesSheet
+        )
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SeriesEpisodesSheet(
+    series: StreamItemEntity,
+    episodes: List<SeriesEpisode>,
+    isLoading: Boolean,
+    onEpisodeClick: (SeriesEpisode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalTrioAccent.current
+    val strings = LocalAppStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val seasons = remember(episodes) { episodes.map { it.seasonNumber }.distinct().sorted() }
+    var activeSeason by remember(seasons) { mutableIntStateOf(seasons.firstOrNull() ?: 1) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ObsidianSurface,
+        contentColor = TextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Text(series.name, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (series.plot.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(series.plot, color = TextSecondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (isLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(160.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = accent.primary)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(strings.loadingEpisodes, color = TextSecondary, fontSize = 13.sp)
+                    }
+                }
+            } else if (episodes.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(strings.noEpisodesFound, color = TextSecondary, fontSize = 13.sp)
+                }
+            } else {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(seasons) { seasonNum ->
+                        val selected = seasonNum == activeSeason
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) accent.activeCardBg else ObsidianElevated)
+                                .border(1.dp, if (selected) accent.primary else ObsidianBorder, RoundedCornerShape(10.dp))
+                                .clickable { activeSeason = seasonNum }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = strings.seasonLabel(seasonNum),
+                                color = if (selected) accent.primary else TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val seasonEpisodes = remember(episodes, activeSeason) {
+                    episodes.filter { it.seasonNumber == activeSeason }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(seasonEpisodes, key = { it.id }) { ep ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ObsidianElevated)
+                                .border(1.dp, ObsidianBorder, RoundedCornerShape(12.dp))
+                                .clickable { onEpisodeClick(ep) }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(accent.iconBadgeBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = accent.primary)
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${ep.episodeNumber}. ${ep.title}",
+                                    color = TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (ep.duration.isNotBlank()) {
+                                    Text(ep.duration, color = TextSecondary, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
