@@ -186,12 +186,12 @@ fun PlayerOverlayDrawer(
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(0.84f)
-                    .widthIn(max = 360.dp)
-                    .background(ObsidianBg.copy(alpha = 0.97f))
+                    .fillMaxWidth(0.60f)
+                    .widthIn(min = 210.dp, max = 280.dp)
+                    .background(ObsidianBg.copy(alpha = 0.96f))
                     .border(width = 1.dp, color = ObsidianBorder)
                     .systemBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -199,7 +199,7 @@ fun PlayerOverlayDrawer(
                     )
                     .testTag("player_overlay_drawer")
             ) {
-                // Header: Title + Subtitle + Swap button + Close button
+                // Header: Compact Title + Subtitle + Swap button + Close button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -208,16 +208,15 @@ fun PlayerOverlayDrawer(
                         Text(
                             text = headerTitle,
                             color = TextPrimary,
-                            fontSize = 17.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "$headerContentCount içerik",
                             color = TextSecondary,
-                            fontSize = 12.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Normal
                         )
                     }
@@ -236,7 +235,7 @@ fun PlayerOverlayDrawer(
                             imageVector = Icons.Rounded.SwapHoriz,
                             contentDescription = if (mode == PlayerDrawerMode.CATEGORIES) "Kanallar" else "Tüm Kategoriler",
                             tint = accent.primary,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
 
@@ -248,17 +247,17 @@ fun PlayerOverlayDrawer(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Kapat",
                             tint = TextPrimary,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // 3-Tab Segmented Pill: CANLI / FİLMLER / DİZİLER
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     DrawerSegmentTab(
                         label = "CANLI",
@@ -283,15 +282,15 @@ fun PlayerOverlayDrawer(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 if (mode == PlayerDrawerMode.CATEGORIES) {
                     val catListState = rememberLazyListState()
                     LazyColumn(
                         state = catListState,
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp)
                     ) {
                         item(key = "all_categories_item") {
                             val isSelected = selectedCategory.isEmpty()
@@ -340,8 +339,8 @@ fun PlayerOverlayDrawer(
                                 LazyColumn(
                                     state = itemsListState,
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    contentPadding = PaddingValues(bottom = 16.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    contentPadding = PaddingValues(bottom = 12.dp)
                                 ) {
                                     itemsIndexed(
                                         items = liveStreams,
@@ -370,8 +369,8 @@ fun PlayerOverlayDrawer(
                                 LazyColumn(
                                     state = itemsListState,
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    contentPadding = PaddingValues(bottom = 16.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    contentPadding = PaddingValues(bottom = 12.dp)
                                 ) {
                                     itemsIndexed(
                                         items = vodStreams,
@@ -400,8 +399,8 @@ fun PlayerOverlayDrawer(
                                 LazyColumn(
                                     state = itemsListState,
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    contentPadding = PaddingValues(bottom = 16.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    contentPadding = PaddingValues(bottom = 12.dp)
                                 ) {
                                     itemsIndexed(
                                         items = seriesCards,
@@ -447,10 +446,10 @@ private fun DrawerSegmentTab(
     modifier: Modifier = Modifier
 ) {
     val accent = LocalTrioAccent.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
-            .height(48.dp)
+            .height(38.dp)
             .clip(shape)
             .background(if (selected) accent.primary else ObsidianElevated)
             .clickable(onClick = onClick)
@@ -460,7 +459,7 @@ private fun DrawerSegmentTab(
         Text(
             text = label,
             color = if (selected) accent.onPrimary else TextSecondary,
-            fontSize = 13.sp,
+            fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -478,7 +477,7 @@ private fun DrawerCategoryCard(
     onClick: () -> Unit
 ) {
     val accent = LocalTrioAccent.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(10.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -491,22 +490,22 @@ private fun DrawerCategoryCard(
             )
             .clickable(onClick = onClick)
             .testTag(testTag)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 11.dp, vertical = 9.dp)
     ) {
         Text(
             text = title,
             color = if (selected) accent.primary else TextPrimary,
-            fontSize = 15.sp,
+            fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         if (showCount) {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = count.toString(),
                 color = TextSecondary,
-                fontSize = 12.sp
+                fontSize = 10.sp
             )
         }
     }
@@ -521,7 +520,7 @@ private fun DrawerStreamCard(
     onClick: () -> Unit
 ) {
     val accent = LocalTrioAccent.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(10.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -534,22 +533,22 @@ private fun DrawerStreamCard(
             )
             .clickable(onClick = onClick)
             .testTag(testTag)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 11.dp, vertical = 9.dp)
     ) {
         Text(
             text = title,
             color = if (isActive) accent.primary else TextPrimary,
-            fontSize = 15.sp,
+            fontSize = 12.5.sp,
             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         if (subtitle.isNotBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle.uppercase(),
                 color = TextSecondary,
-                fontSize = 11.5.sp,
+                fontSize = 9.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

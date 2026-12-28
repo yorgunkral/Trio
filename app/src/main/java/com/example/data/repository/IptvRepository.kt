@@ -206,6 +206,23 @@ class IptvRepository(
         prefs.setLastLiveStreamId(streamId)
     }
 
+    suspend fun saveLastPlayedStream(
+        streamId: Long,
+        title: String,
+        url: String,
+        isLive: Boolean,
+        userAgent: String,
+        referrer: String
+    ) = prefs.saveLastPlayedStream(streamId, title, url, isLive, userAgent, referrer)
+
+    suspend fun clearLastPlayedStream() = prefs.clearLastPlayedStream()
+
+    suspend fun searchStreamsForVoice(playlistId: Long, query: String): List<StreamItemEntity> =
+        withContext(Dispatchers.IO) {
+            if (playlistId <= 0L || query.isBlank()) return@withContext emptyList()
+            streamDao.searchByName(playlistId, query.trim(), 25)
+        }
+
     suspend fun addAndSyncM3u(
         name: String,
         rawUrl: String,

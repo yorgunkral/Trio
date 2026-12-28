@@ -486,31 +486,7 @@ fun TrioPlayerSurface(
                             vertical = if (isFullscreen) 12.dp else 6.dp
                         )
                 ) {
-                    val badges = buildList {
-                        if (telemetry.resolutionBadge.isNotBlank()) add(telemetry.resolutionBadge)
-                        if (telemetry.fpsBadge.isNotBlank()) add(telemetry.fpsBadge)
-                        if (telemetry.audioBadge.isNotBlank()) add(telemetry.audioBadge)
-                    }
-                    if (showStreamInfoBadge && badges.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            badges.forEach { badge ->
-                                Text(
-                                    text = badge,
-                                    color = Color(0xFF12141A),
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.White.copy(alpha = 0.86f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
+                    // Quality/audio badge pills (FHD, FPS, STEREO) hidden by user preference
 
                     if (!telemetry.isLive && telemetry.durationMs > 0L) {
                         Row(

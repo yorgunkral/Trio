@@ -1,15 +1,19 @@
 package com.example
 
+import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -40,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.StartupScreenMode
 import com.example.data.local.StreamType
 import com.example.ui.TrioViewModel
+import com.example.ui.VoiceTargetScreen
 import com.example.ui.components.EngineDiagnosticsAndTracksSheet
 import com.example.ui.components.MainTab
 import com.example.ui.components.MiniNowPlayingBar
@@ -172,6 +177,7 @@ private fun TrioTvRoot(
     onLaunchExternalPlayer: (String, String) -> Unit
 ) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val prefsLoaded by viewModel.preferencesLoaded.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val activePlaylistId by viewModel.activePlaylistId.collectAsStateWithLifecycle()
     val activePlaylist by viewModel.activePlaylist.collectAsStateWithLifecycle()
@@ -248,14 +254,64 @@ private fun TrioTvRoot(
 
     var startupApplied by remember { mutableStateOf(false) }
 
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                viewModel.handleVoiceCommand(
+                    rawSpeech = spoken,
+                    onOpenScreen = { target ->
+                        showLoginScreen = false
+                        showHideScreen = false
+                        showQrScreen = false
+                        showRadioScreen = false
+                        showSuperLigScreen = false
+                        when (target) {
+                            VoiceTargetScreen.CATEGORY -> { isFullscreen = false; selectedTab = MainTab.CATEGORY }
+                            VoiceTargetScreen.LIVE -> { isFullscreen = false; selectedTab = MainTab.LIVE }
+                            VoiceTargetScreen.VOD -> { isFullscreen = false; selectedTab = MainTab.VOD }
+                            VoiceTargetScreen.SERIES -> { isFullscreen = false; selectedTab = MainTab.SERIES }
+                            VoiceTargetScreen.SETTINGS -> { isFullscreen = false; selectedTab = MainTab.SETTINGS }
+                            VoiceTargetScreen.LOGIN -> { isFullscreen = false; showLoginScreen = true }
+                            VoiceTargetScreen.HIDE_CATEGORIES -> { isFullscreen = false; showHideScreen = true }
+                            VoiceTargetScreen.QR_TRANSFER -> { isFullscreen = false; showQrScreen = true }
+                            VoiceTargetScreen.RADIO -> { isFullscreen = false; showRadioScreen = true }
+                            VoiceTargetScreen.SUPER_LIG -> { isFullscreen = false; showSuperLigScreen = true }
+                        }
+                    },
+                    onSetFullscreen = { fs -> isFullscreen = fs },
+                    onLaunchExternal = onLaunchExternalPlayer
+                )
+            }
+        }
+    }
+
+    val startVoiceCommand: () -> Unit = {
+        runCatching {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Açmak istediğiniz kanal, film, dizi veya komutu söyleyin...")
+            }
+            voiceLauncher.launch(intent)
+        }.onFailure {
+            viewModel.emitMessage("Bu cihazda sesli komut servisi bulunamadı")
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
     }
 
-    LaunchedEffect(prefs.startupScreen, prefs.askAccountOnStart) {
-        if (!startupApplied) {
+    LaunchedEffect(prefsLoaded) {
+        if (prefsLoaded && !startupApplied) {
             startupApplied = true
             selectedTab = when (prefs.startupScreen) {
                 StartupScreenMode.LIVE -> MainTab.LIVE
@@ -266,6 +322,10 @@ private fun TrioTvRoot(
             }
             if (prefs.askAccountOnStart) {
                 showLoginScreen = true
+            } else if (prefs.lastPlayedUrl.isNotBlank()) {
+                viewModel.resumeLastPlayedStream {
+                    isFullscreen = true
+                }
             }
         }
     }
@@ -346,6 +406,7 @@ private fun TrioTvRoot(
                         showBackButton = inSubScreen,
                         clockFormat = prefs.clockFormat,
                         weatherLabel = weatherLabel,
+                        onVoiceCommandClick = startVoiceCommand,
                         onBackClick = {
                             when {
                                 showLoginScreen -> {

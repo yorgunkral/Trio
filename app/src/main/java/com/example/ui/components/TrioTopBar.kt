@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +59,7 @@ fun TrioTopBar(
     onBackClick: () -> Unit = {},
     clockFormat: ClockFormatMode = ClockFormatMode.HOUR_24,
     weatherLabel: String = "",
+    onVoiceCommandClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalTrioAccent.current
@@ -136,6 +138,21 @@ fun TrioTopBar(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onVoiceCommandClick != null) {
+                    IconButton(
+                        onClick = onVoiceCommandClick,
+                        modifier = Modifier
+                            .tvFocusHighlight(shape = RoundedCornerShape(12.dp))
+                            .testTag("top_bar_voice_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Sesli komut",
+                            tint = TrioRemoteBlue,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
                 if (weatherLabel.isNotBlank()) {
                     Text(
                         text = weatherLabel,

@@ -68,7 +68,14 @@ class TrioViewModel(
     val mediaManager: StreamMediaManager
 ) : ViewModel() {
 
+    private val _preferencesLoaded = MutableStateFlow(false)
+    val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded.asStateFlow()
+
     val preferences: StateFlow<UserPreferences> = repository.preferencesFlow
+        .map { p ->
+            _preferencesLoaded.value = true
+            p
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
 
     val playlists: StateFlow<List<PlaylistEntity>> = repository.playlistsFlow
@@ -509,11 +516,18 @@ class TrioViewModel(
 
     fun toggleRecordCurrentStream() {
         val cur = telemetry.value
+        val recordedUrl = cur.url
         mediaManager.toggleRecording(
             title = cur.title,
-            rawUrl = cur.url,
+            rawUrl = recordedUrl,
             userAgent = playerEngine.activeUserAgent,
-            referrer = playerEngine.activeReferrer
+            referrer = playerEngine.activeReferrer,
+            onReleaseDuplicatePlayer = {
+                if (telemetry.value.url == recordedUrl) {
+                    runCatching { playerEngine.exoPlayer.pause() }
+                    runCatching { playerEngine.stop() }
+                }
+            }
         )
     }
 
@@ -783,6 +797,16 @@ class TrioViewModel(
             onOpenPlayer()
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching { repository.markPlayed(item.id) }
+                runCatching {
+                    repository.saveLastPlayedStream(
+                        streamId = item.id,
+                        title = item.name,
+                        url = item.streamUrl,
+                        isLive = isLive,
+                        userAgent = item.userAgent,
+                        referrer = item.referrer
+                    )
+                }
                 if (isLive) {
                     runCatching { repository.fetchShortEpgForChannel(item) }
                 }
@@ -810,7 +834,19 @@ class TrioViewModel(
                         onOpenPlayer()
                     }
                 }
-                launch(Dispatchers.IO) { runCatching { repository.markPlayed(item.id) } }
+                launch(Dispatchers.IO) {
+                    runCatching { repository.markPlayed(item.id) }
+                    runCatching {
+                        repository.saveLastPlayedStream(
+                            streamId = item.id,
+                            title = item.name,
+                            url = playableUrl,
+                            isLive = isLive,
+                            userAgent = item.userAgent,
+                            referrer = item.referrer
+                        )
+                    }
+                }
             } catch (t: Throwable) {
                 ErrorLogStore.record("Stalker", t.message ?: "Yayın açılamadı")
                 _snackbarEvents.emit(t.message ?: "Yayın açılamadı")
@@ -888,7 +924,197 @@ class TrioViewModel(
             url = episode.streamUrl,
             isLive = false
         )
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.saveLastPlayedStream(
+                    streamId = series.id,
+                    title = fullTitle,
+                    url = episode.streamUrl,
+                    isLive = false,
+                    userAgent = series.userAgent,
+                    referrer = series.referrer
+                )
+            }
+        }
         onOpenPlayer()
+    }
+
+    fun resumeLastPlayedStream(onOpenFullscreen: () -> Unit): Boolean {
+        val prefs = preferences.value
+        val url = prefs.lastPlayedUrl
+        if (url.isBlank()) return false
+        if (!prefs.allowCellularData && repository.isOnCellular()) return false
+        playerEngine.applyPreferences(prefs, repository.isOnCellular())
+        playerEngine.playStream(
+            streamId = prefs.lastPlayedStreamId,
+            title = prefs.lastPlayedTitle,
+            url = url,
+            isLive = prefs.lastPlayedIsLive,
+            userAgent = prefs.lastPlayedUserAgent,
+            referrer = prefs.lastPlayedReferrer
+        )
+        onOpenFullscreen()
+        return true
+    }
+
+    fun emitMessage(msg: String) {
+        viewModelScope.launch { _snackbarEvents.emit(msg) }
+    }
+
+    fun handleVoiceCommand(
+        rawSpeech: String,
+        onOpenScreen: (VoiceTargetScreen) -> Unit,
+        onSetFullscreen: (Boolean) -> Unit,
+        onLaunchExternal: (String, String) -> Unit
+    ) {
+        when (val action = VoiceCommandProcessor.parse(rawSpeech)) {
+            is VoiceAction.OpenScreen -> {
+                onOpenScreen(action.screen)
+                emitMessage("Açılıyor: $rawSpeech")
+            }
+            VoiceAction.StopPlayback -> {
+                stopPlayback()
+                onSetFullscreen(false)
+                emitMessage("Yayın durduruldu")
+            }
+            VoiceAction.PausePlayback -> {
+                runCatching { playerEngine.exoPlayer.pause() }
+                emitMessage("Yayın duraklatıldı")
+            }
+            VoiceAction.ResumePlayback -> {
+                if (telemetry.value.url.isNotBlank()) {
+                    runCatching { playerEngine.exoPlayer.play() }
+                } else {
+                    resumeLastPlayedStream { onSetFullscreen(true) }
+                }
+            }
+            VoiceAction.EnterFullscreen -> {
+                if (telemetry.value.url.isNotBlank()) onSetFullscreen(true)
+            }
+            VoiceAction.ExitFullscreen -> onSetFullscreen(false)
+            VoiceAction.Mute -> {
+                playerEngine.exoPlayer.volume = 0f
+                emitMessage("Ses kapatıldı")
+            }
+            VoiceAction.Unmute -> {
+                playerEngine.exoPlayer.volume = 1f
+                emitMessage("Ses açıldı")
+            }
+            VoiceAction.NextChannel -> playAdjacentLiveChannel(1)
+            VoiceAction.PreviousChannel -> playAdjacentLiveChannel(-1)
+            VoiceAction.ToggleRecord -> toggleRecordCurrentStream()
+            is VoiceAction.SearchAndPlay -> {
+                val query = action.cleanedQuery
+                if (query.isBlank()) {
+                    emitMessage("Anlaşılamadı, tekrar söyleyin")
+                    return
+                }
+                viewModelScope.launch {
+                    val pid = activePlaylistId.value
+                    var matches = repository.searchStreamsForVoice(pid, query)
+                    // Try keyword fallback if full phrase had no hit
+                    if (matches.isEmpty()) {
+                        val parts = query.split(" ").filter { it.length >= 3 }.sortedByDescending { it.length }
+                        for (part in parts) {
+                            val found = repository.searchStreamsForVoice(pid, part)
+                            if (found.isNotEmpty()) {
+                                matches = found
+                                break
+                            }
+                        }
+                    }
+                    if (matches.isEmpty()) {
+                        when (action.preferredHint) {
+                            StreamHint.VOD -> {
+                                setVodSearch(query)
+                                onOpenScreen(VoiceTargetScreen.VOD)
+                            }
+                            StreamHint.SERIES -> {
+                                setSeriesSearch(query)
+                                onOpenScreen(VoiceTargetScreen.SERIES)
+                            }
+                            else -> {
+                                setLiveSearch(query)
+                                onOpenScreen(VoiceTargetScreen.LIVE)
+                            }
+                        }
+                        emitMessage("“$query” için eşleşme bulunamadı, arama kutusuna yazıldı")
+                        return@launch
+                    }
+
+                    val best = matches.sortedBy { item ->
+                        val typeRank = when (action.preferredHint) {
+                            StreamHint.LIVE -> if (item.streamType == StreamType.LIVE) 0 else 1
+                            StreamHint.VOD -> if (item.streamType == StreamType.VOD) 0 else 1
+                            StreamHint.SERIES -> if (item.streamType == StreamType.SERIES) 0 else 1
+                            StreamHint.ANY -> when (item.streamType) {
+                                StreamType.LIVE -> 0
+                                StreamType.VOD -> 1
+                                StreamType.SERIES -> 2
+                            }
+                        }
+                        val lowerName = item.name.lowercase()
+                        val lowerQ = query.lowercase()
+                        val matchRank = when {
+                            lowerName == lowerQ -> 0
+                            lowerName.startsWith(lowerQ) -> 1
+                            lowerName.contains(lowerQ) -> 2
+                            else -> 3
+                        }
+                        typeRank * 10 + matchRank
+                    }.first()
+
+                    when (best.streamType) {
+                        StreamType.LIVE -> {
+                            onOpenScreen(VoiceTargetScreen.LIVE)
+                            playStreamItem(
+                                item = best,
+                                isLive = true,
+                                onOpenPlayer = { onSetFullscreen(true) },
+                                onLaunchExternal = onLaunchExternal
+                            )
+                            emitMessage("Açılıyor: ${best.name}")
+                        }
+                        StreamType.VOD -> {
+                            onOpenScreen(VoiceTargetScreen.VOD)
+                            playStreamItem(
+                                item = best,
+                                isLive = false,
+                                onOpenPlayer = { onSetFullscreen(true) },
+                                onLaunchExternal = onLaunchExternal
+                            )
+                            emitMessage("Açılıyor: ${best.name}")
+                        }
+                        StreamType.SERIES -> {
+                            onOpenScreen(VoiceTargetScreen.SERIES)
+                            val looksLikeDirectUrl = best.streamUrl.startsWith("http://", true) || best.streamUrl.startsWith("https://", true)
+                            if (looksLikeDirectUrl) {
+                                playStreamItem(
+                                    item = best,
+                                    isLive = false,
+                                    onOpenPlayer = { onSetFullscreen(true) },
+                                    onLaunchExternal = onLaunchExternal
+                                )
+                                emitMessage("Açılıyor: ${best.name}")
+                            } else {
+                                openSeriesCard(
+                                    GroupedSeriesCard(
+                                        key = best.name.lowercase(),
+                                        seriesTitle = best.name,
+                                        representative = best,
+                                        seasonCount = 0,
+                                        episodeCount = 0,
+                                        isXtreamSeries = true,
+                                        episodes = emptyList()
+                                    )
+                                )
+                                emitMessage("Dizi açılıyor: ${best.name}")
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun stopPlayback() {
@@ -1063,6 +1289,7 @@ class TrioViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             repository.deletePlaylist(playlist.id)
             if (activePlaylistId.value == playlist.id) {
+                runCatching { repository.clearLastPlayedStream() }
                 launch(Dispatchers.Main) { playerEngine.stop() }
                 _panelDetails.value = null
             }

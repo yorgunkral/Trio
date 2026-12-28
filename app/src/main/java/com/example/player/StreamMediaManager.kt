@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.example.data.local.ErrorLogStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,8 +23,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -46,8 +49,9 @@ sealed interface MediaDownloadState {
 
 /**
  * Handles real live stream recording and VOD / Series episode downloads into Movies/TrioTV
- * using MediaStore (API 29+) or app-scoped external Movies dir (API 24-28) with zero
- * broad storage permissions.
+ * using MediaStore (API 29+) or app-scoped external Movies dir (API 24-28).
+ * Includes smart HTTP 403 fallback (User-Agent rotation, .ts <-> .m3u8 switch, and
+ * single-connection panel handoff by releasing the duplicate live player connection if needed).
  */
 class StreamMediaManager(
     context: Context,
@@ -68,11 +72,19 @@ class StreamMediaManager(
     private var recordingJob: Job? = null
     private val downloadJobs = HashMap<String, Job>()
 
+    private data class ResolvedStreamTarget(
+        val url: String,
+        val userAgent: String,
+        val isHls: Boolean,
+        val initialResponse: Response? = null
+    )
+
     fun toggleRecording(
         title: String,
         rawUrl: String,
         userAgent: String = "",
-        referrer: String = ""
+        referrer: String = "",
+        onReleaseDuplicatePlayer: (suspend () -> Unit)? = null
     ) {
         if (_recordingState.value.isRecording) {
             stopRecording()
@@ -83,7 +95,13 @@ class StreamMediaManager(
             _events.tryEmit("Kaydedilecek aktif yayın yok")
             return
         }
-        startRecording(title.ifBlank { "TrioTV_Kayit" }, cleanUrl, ua, ref)
+        startRecording(
+            title = title.ifBlank { "TrioTV_Kayit" },
+            url = cleanUrl,
+            userAgent = ua,
+            referrer = ref,
+            onReleaseDuplicatePlayer = onReleaseDuplicatePlayer
+        )
     }
 
     fun stopRecording() {
@@ -92,7 +110,13 @@ class StreamMediaManager(
         job.cancel()
     }
 
-    private fun startRecording(title: String, url: String, userAgent: String, referrer: String) {
+    private fun startRecording(
+        title: String,
+        url: String,
+        userAgent: String,
+        referrer: String,
+        onReleaseDuplicatePlayer: (suspend () -> Unit)?
+    ) {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val safeTitle = sanitizeFileName(title)
         val fileName = "${safeTitle}_${timestamp}.ts"
@@ -103,29 +127,49 @@ class StreamMediaManager(
             streamUrl = url,
             bytesWritten = 0L
         )
-        _events.tryEmit("Kayıt başlatıldı: $title")
+        _events.tryEmit("Kayıt bağlanıyor...")
 
         recordingJob = scope.launch {
             var handle: OutputHandle? = null
             var totalBytes = 0L
             try {
+                val target = negotiateLiveTarget(
+                    originalUrl = url,
+                    preferredUa = userAgent,
+                    referrer = referrer,
+                    onReleaseDuplicatePlayer = onReleaseDuplicatePlayer
+                )
                 handle = openMediaOutput(fileName, "video/mp2t")
                 val out = handle.outputStream
-                if (isHlsUrl(url)) {
-                    totalBytes = recordHlsLoop(url, userAgent, referrer, out) { bytes ->
+
+                _events.tryEmit("Kayıt başladı: $title")
+
+                if (target.isHls) {
+                    target.initialResponse?.close()
+                    totalBytes = recordHlsLoop(target.url, target.userAgent, referrer, out) { bytes ->
                         _recordingState.update { it.copy(bytesWritten = bytes) }
                     }
                 } else {
-                    totalBytes = downloadDirectToStream(
-                        url = url,
-                        userAgent = userAgent,
-                        referrer = referrer,
-                        out = out,
-                        onProgress = { bytes, _ ->
-                            _recordingState.update { it.copy(bytesWritten = bytes) }
+                    val opened = target.initialResponse
+                    if (opened != null) {
+                        totalBytes = opened.use { resp ->
+                            streamResponseBody(resp, out) { bytes, _ ->
+                                _recordingState.update { it.copy(bytesWritten = bytes) }
+                            }
                         }
-                    )
+                    } else {
+                        totalBytes = downloadDirectToStream(
+                            url = target.url,
+                            userAgent = target.userAgent,
+                            referrer = referrer,
+                            out = out,
+                            onProgress = { bytes, _ ->
+                                _recordingState.update { it.copy(bytesWritten = bytes) }
+                            }
+                        )
+                    }
                 }
+
                 finishOutput(handle, success = totalBytes > 0L)
                 if (totalBytes > 0L) {
                     _events.tryEmit("Kayıt kaydedildi: $fileName (${formatBytes(totalBytes)})")
@@ -141,12 +185,85 @@ class StreamMediaManager(
                 }
             } catch (t: Throwable) {
                 finishOutput(handle, success = totalBytes > 0L)
-                _events.tryEmit(t.localizedMessage ?: "Kayıt sırasında hata oluştu")
+                val msg = t.localizedMessage ?: "Kayıt sırasında hata oluştu"
+                ErrorLogStore.record("Kayıt", "$title: $msg")
+                _events.tryEmit(msg)
             } finally {
                 recordingJob = null
                 _recordingState.value = RecordingState()
             }
         }
+    }
+
+    /**
+     * Negotiates a working HTTP 200 live stream connection for recording.
+     * Many IPTV panels return HTTP 403 due to strict User-Agent checks, container restrictions
+     * (.ts vs .m3u8), or single-connection limits while the player is holding the stream open.
+     */
+    private suspend fun negotiateLiveTarget(
+        originalUrl: String,
+        preferredUa: String,
+        referrer: String,
+        onReleaseDuplicatePlayer: (suspend () -> Unit)?
+    ): ResolvedStreamTarget {
+        val candidateUrls = buildList {
+            add(originalUrl)
+            val alt = alternateStreamUrl(originalUrl)
+            if (alt != null && alt != originalUrl) add(alt)
+        }
+        val candidateUas = buildList {
+            val first = preferredUa.ifBlank { TrioPlayerEngine.DEFAULT_UA }
+            add(first)
+            for (ua in FALLBACK_USER_AGENTS) {
+                if (!contains(ua)) add(ua)
+            }
+        }
+
+        var lastCode = 0
+        // Pass 1: Try without interrupting live playback
+        for (url in candidateUrls) {
+            for (ua in candidateUas) {
+                val resp = runCatching { okHttpClient.newCall(buildRequest(url, ua, referrer)).execute() }.getOrNull()
+                    ?: continue
+                if (resp.isSuccessful) {
+                    val hls = isHlsUrl(url) || (resp.header("Content-Type")?.contains("mpegurl", true) == true)
+                    return ResolvedStreamTarget(url = url, userAgent = ua, isHls = hls, initialResponse = resp)
+                }
+                lastCode = resp.code
+                resp.close()
+                // Only keep rotating UA/format on auth/block statuses
+                if (lastCode !in listOf(401, 403, 404, 405, 406, 429, 503)) {
+                    error("Kayıt hatası: HTTP $lastCode")
+                }
+            }
+        }
+
+        // Pass 2: If server still rejects (likely max_connections = 1), pause player & retry once
+        if (onReleaseDuplicatePlayer != null && (lastCode == 403 || lastCode == 401 || lastCode == 429 || lastCode == 503)) {
+            withContext(Dispatchers.Main) {
+                onReleaseDuplicatePlayer()
+            }
+            _events.tryEmit("Tek bağlantı sınırı algılandı, oynatıcı duraklatılıp kayıt deneniyor...")
+            delay(850L)
+
+            for (url in candidateUrls) {
+                for (ua in candidateUas.take(3)) {
+                    val resp = runCatching { okHttpClient.newCall(buildRequest(url, ua, referrer)).execute() }.getOrNull()
+                        ?: continue
+                    if (resp.isSuccessful) {
+                        val hls = isHlsUrl(url) || (resp.header("Content-Type")?.contains("mpegurl", true) == true)
+                        return ResolvedStreamTarget(url = url, userAgent = ua, isHls = hls, initialResponse = resp)
+                    }
+                    lastCode = resp.code
+                    resp.close()
+                }
+            }
+        }
+
+        if (lastCode == 403) {
+            error("Sunucu kayda izin vermedi (HTTP 403). Başka bir User-Agent deneyin veya oynatıcıyı durdurun.")
+        }
+        error("HTTP ${if (lastCode > 0) lastCode else "bağlantı hatası"}")
     }
 
     fun toggleDownload(
@@ -216,6 +333,7 @@ class StreamMediaManager(
             } catch (t: Throwable) {
                 finishOutput(handle, success = false)
                 val msg = t.localizedMessage ?: "İndirme hatası"
+                ErrorLogStore.record("İndirme", "$title: $msg")
                 _downloadStates.update { it + (key to MediaDownloadState.Failed(msg)) }
                 _events.tryEmit("İndirme hatası: $msg")
             } finally {
@@ -257,7 +375,6 @@ class StreamMediaManager(
             }
             if (!downloadedAny) {
                 delay(1500L)
-                // Re-resolve if playlist URL rotated
                 if (segments.isEmpty()) {
                     activeUrl = resolveMediaPlaylistUrl(playlistUrl, userAgent, referrer)
                 }
@@ -339,43 +456,72 @@ class StreamMediaManager(
         onProgress: (Long, Long) -> Unit
     ): Long {
         val req = buildRequest(url, userAgent, referrer)
-        val call = okHttpClient.newCall(req)
-        call.execute().use { resp ->
+        okHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 error("HTTP ${resp.code}")
             }
-            val body = resp.body ?: error("Boş yanıt")
-            val contentLength = body.contentLength()
-            val input = body.byteStream()
-            val buffer = ByteArray(64 * 1024)
-            var written = 0L
-            var lastNotify = 0L
-            while (currentCoroutineContext().isActive) {
-                val read = input.read(buffer)
-                if (read == -1) break
-                out.write(buffer, 0, read)
-                written += read
-                val now = System.currentTimeMillis()
-                if (now - lastNotify >= 350L) {
-                    lastNotify = now
-                    onProgress(written, contentLength)
-                }
-            }
-            out.flush()
-            onProgress(written, contentLength)
+            val written = streamResponseBody(resp, out, onProgress)
             if (closeOnFinish) out.close()
             return written
         }
     }
 
+    private suspend fun streamResponseBody(
+        resp: Response,
+        out: OutputStream,
+        onProgress: (Long, Long) -> Unit
+    ): Long {
+        val body = resp.body ?: error("Boş yanıt")
+        val contentLength = body.contentLength()
+        val input = body.byteStream()
+        val buffer = ByteArray(64 * 1024)
+        var written = 0L
+        var lastNotify = 0L
+        while (currentCoroutineContext().isActive) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            out.write(buffer, 0, read)
+            written += read
+            val now = System.currentTimeMillis()
+            if (now - lastNotify >= 350L) {
+                lastNotify = now
+                onProgress(written, contentLength)
+            }
+        }
+        out.flush()
+        onProgress(written, contentLength)
+        return written
+    }
+
     private fun buildRequest(url: String, userAgent: String, referrer: String): Request {
+        val cleanRef = referrer.trim()
+        val origin = runCatching {
+            if (cleanRef.isNotBlank()) {
+                val u = Uri.parse(cleanRef)
+                if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) "${u.scheme}://${u.host}" else ""
+            } else ""
+        }.getOrDefault("")
         return Request.Builder()
             .url(url)
             .header("User-Agent", userAgent.ifBlank { TrioPlayerEngine.DEFAULT_UA })
+            .header("Accept", "*/*")
+            .header("Accept-Encoding", "identity")
+            .header("Connection", "keep-alive")
+            .header("Cache-Control", "no-cache")
+            .header("Pragma", "no-cache")
             .apply {
-                if (referrer.isNotBlank()) header("Referer", referrer)
+                if (cleanRef.isNotBlank()) header("Referer", cleanRef)
+                if (origin.isNotBlank()) header("Origin", origin)
             }
             .build()
+    }
+
+    private fun alternateStreamUrl(url: String): String? = when {
+        url.contains(".m3u8", ignoreCase = true) ->
+            url.replace(Regex("""\.m3u8(\?|$)""", RegexOption.IGNORE_CASE), ".ts$1")
+        url.contains(".ts", ignoreCase = true) ->
+            url.replace(Regex("""\.ts(\?|$)""", RegexOption.IGNORE_CASE), ".m3u8$1")
+        else -> null
     }
 
     private data class OutputHandle(
@@ -494,5 +640,14 @@ class StreamMediaManager(
         bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))
         bytes >= 1024L -> "${bytes / 1024L} KB"
         else -> "$bytes B"
+    }
+
+    companion object {
+        private val FALLBACK_USER_AGENTS = listOf(
+            "VLC/3.0.20 LibVLC/3.0.20",
+            "IPTVSmartersPro/4.0.4 (Linux; Android)",
+            "Lavf/60.16.100",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        )
     }
 }

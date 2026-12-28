@@ -208,14 +208,6 @@ fun SettingsScreen(
             // 1. Hesap ve listeler
             SettingsSectionGroup(title = "Hesap ve listeler", icon = Icons.Outlined.PlaylistPlay) {
                 SettingsActionRow(
-                    icon = Icons.Outlined.PlaylistPlay,
-                    title = "Listelerim (Giriş)",
-                    subtitle = "M3U, Xtream ve Stalker hesaplarını yönet",
-                    valueLabel = activePlaylist?.name ?: "Ekle",
-                    testTag = "settings_playlists_card",
-                    onClick = onOpenPlaylistsLogin
-                )
-                SettingsActionRow(
                     icon = Icons.Outlined.Dns,
                     title = strings.panelInfoTitle,
                     subtitle = "Sunucu, bitiş tarihi ve canlı panel verileri",

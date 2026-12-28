@@ -163,7 +163,14 @@ data class UserPreferences(
     val subtitleColor: SubtitleColorOption = SubtitleColorOption.WHITE,
     // Parental control
     val parentalEnabled: Boolean = false,
-    val parentalPin: String = ""
+    val parentalPin: String = "",
+    // Last watched stream (auto-resume in fullscreen on reopen)
+    val lastPlayedStreamId: Long = -1L,
+    val lastPlayedTitle: String = "",
+    val lastPlayedUrl: String = "",
+    val lastPlayedIsLive: Boolean = true,
+    val lastPlayedUserAgent: String = "",
+    val lastPlayedReferrer: String = ""
 ) {
     val effectiveUserAgent: String
         get() = userAgentProfile.resolve(customUserAgent)
@@ -233,6 +240,12 @@ class PreferencesManager(private val context: Context) {
         val SUB_COLOR = stringPreferencesKey("subtitle_color")
         val PARENTAL_ENABLED = booleanPreferencesKey("parental_enabled")
         val PARENTAL_PIN = stringPreferencesKey("parental_pin")
+        val LAST_PLAYED_STREAM_ID = longPreferencesKey("last_played_stream_id")
+        val LAST_PLAYED_TITLE = stringPreferencesKey("last_played_title")
+        val LAST_PLAYED_URL = stringPreferencesKey("last_played_url")
+        val LAST_PLAYED_IS_LIVE = booleanPreferencesKey("last_played_is_live")
+        val LAST_PLAYED_UA = stringPreferencesKey("last_played_ua")
+        val LAST_PLAYED_REF = stringPreferencesKey("last_played_ref")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { p ->
@@ -297,7 +310,13 @@ class PreferencesManager(private val context: Context) {
             subtitleSizePercent = p[Keys.SUB_SIZE] ?: 100,
             subtitleColor = enumOr(p[Keys.SUB_COLOR], SubtitleColorOption.WHITE),
             parentalEnabled = p[Keys.PARENTAL_ENABLED] ?: false,
-            parentalPin = p[Keys.PARENTAL_PIN].orEmpty()
+            parentalPin = p[Keys.PARENTAL_PIN].orEmpty(),
+            lastPlayedStreamId = p[Keys.LAST_PLAYED_STREAM_ID] ?: -1L,
+            lastPlayedTitle = p[Keys.LAST_PLAYED_TITLE].orEmpty(),
+            lastPlayedUrl = p[Keys.LAST_PLAYED_URL].orEmpty(),
+            lastPlayedIsLive = p[Keys.LAST_PLAYED_IS_LIVE] ?: true,
+            lastPlayedUserAgent = p[Keys.LAST_PLAYED_UA].orEmpty(),
+            lastPlayedReferrer = p[Keys.LAST_PLAYED_REF].orEmpty()
         )
     }
 
@@ -315,6 +334,34 @@ class PreferencesManager(private val context: Context) {
     }
     suspend fun setActivePlaylistId(id: Long) { context.dataStore.edit { it[Keys.ACTIVE_PLAYLIST_ID] = id } }
     suspend fun setLastLiveStreamId(id: Long) { context.dataStore.edit { it[Keys.LAST_LIVE_STREAM_ID] = id } }
+    suspend fun saveLastPlayedStream(
+        streamId: Long,
+        title: String,
+        url: String,
+        isLive: Boolean,
+        userAgent: String,
+        referrer: String
+    ) {
+        if (url.isBlank()) return
+        context.dataStore.edit {
+            it[Keys.LAST_PLAYED_STREAM_ID] = streamId
+            it[Keys.LAST_PLAYED_TITLE] = title
+            it[Keys.LAST_PLAYED_URL] = url
+            it[Keys.LAST_PLAYED_IS_LIVE] = isLive
+            it[Keys.LAST_PLAYED_UA] = userAgent
+            it[Keys.LAST_PLAYED_REF] = referrer
+        }
+    }
+    suspend fun clearLastPlayedStream() {
+        context.dataStore.edit {
+            it.remove(Keys.LAST_PLAYED_STREAM_ID)
+            it.remove(Keys.LAST_PLAYED_TITLE)
+            it.remove(Keys.LAST_PLAYED_URL)
+            it.remove(Keys.LAST_PLAYED_IS_LIVE)
+            it.remove(Keys.LAST_PLAYED_UA)
+            it.remove(Keys.LAST_PLAYED_REF)
+        }
+    }
     suspend fun setViewMode(type: StreamType, mode: ContentViewMode) {
         val key = when (type) {
             StreamType.LIVE -> Keys.LIVE_VIEW_MODE
