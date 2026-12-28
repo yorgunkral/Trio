@@ -28,8 +28,12 @@ import com.example.data.remote.QrTransferClient
 import com.example.data.remote.RadioClient
 import com.example.data.remote.RadioStation
 import com.example.data.remote.StalkerClient
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.example.data.remote.SuperLigClient
 import com.example.data.remote.SuperLigData
+import com.example.data.remote.WeatherClient
+import com.example.data.remote.WeatherInfo
 import com.example.data.remote.XmltvParser
 import com.example.data.remote.XtreamClient
 import kotlinx.coroutines.CancellationException
@@ -54,6 +58,7 @@ class IptvRepository(
     private val stalkerClient = StalkerClient(httpClient)
     private val radioClient = RadioClient(httpClient)
     private val superLigClient = SuperLigClient(httpClient)
+    private val weatherClient = WeatherClient(httpClient)
 
     @Volatile
     private var activeUserAgent: String = "TrioTV/3.2 (Linux; Android) ExoPlayerLib/1.5.1"
@@ -171,6 +176,21 @@ class IptvRepository(
         prefs.setCategoriesCompact(compact)
     suspend fun setSortMode(type: StreamType, mode: SortMode) =
         prefs.setSortMode(type, mode)
+    suspend fun updatePrefs(transform: (UserPreferences) -> UserPreferences) =
+        prefs.updatePrefs(transform)
+    suspend fun resetSettingsKeepingAccount() =
+        prefs.resetSettingsKeepingAccount()
+    fun isOnCellular(): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }.getOrDefault(false)
+    }
     suspend fun updateCategoryConfig(
         playlistId: Long,
         streamType: StreamType,
@@ -774,4 +794,6 @@ class IptvRepository(
     ): Result<List<RadioStation>> = radioClient.fetchStations(countryCode, tag, query)
 
     suspend fun fetchSuperLigData(): Result<SuperLigData> = superLigClient.fetchAll()
+
+    suspend fun fetchWeather(cityId: String): Result<WeatherInfo> = weatherClient.fetchCurrent(cityId)
 }

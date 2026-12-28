@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GridView
@@ -167,7 +169,7 @@ private fun BottomTabItem(
             .clip(shape)
             .background(bgColor)
             .border(width = if (selected) 1.5.dp else 1.dp, color = borderColor, shape = shape)
-            .clickable(onClick = onClick)
+            .tvClickable(shape = shape, onClick = onClick)
             .testTag(testTag)
             .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -188,5 +190,83 @@ private fun BottomTabItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+fun TrioNavigationRail(
+    selectedTab: MainTab,
+    onTabSelected: (MainTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val accent = LocalTrioAccent.current
+
+    Row(
+        modifier = modifier
+            .fillMaxHeight()
+            .background(ObsidianBg)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(88.dp)
+                .padding(horizontal = 8.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            BottomTabItem(
+                label = strings.tabCategory,
+                icon = if (selectedTab == MainTab.CATEGORY) Icons.Rounded.GridView else Icons.Outlined.GridView,
+                selected = selectedTab == MainTab.CATEGORY,
+                testTag = "rail_category",
+                accentColor = accent.primary,
+                activeBg = accent.activeCardBg,
+                onClick = { onTabSelected(MainTab.CATEGORY) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            BottomTabItem(
+                label = strings.tabLive,
+                icon = if (selectedTab == MainTab.LIVE) Icons.Rounded.LiveTv else Icons.Outlined.LiveTv,
+                selected = selectedTab == MainTab.LIVE,
+                testTag = "rail_live",
+                accentColor = accent.primary,
+                activeBg = accent.activeCardBg,
+                onClick = { onTabSelected(MainTab.LIVE) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            BottomTabItem(
+                label = strings.tabVod,
+                icon = if (selectedTab == MainTab.VOD) Icons.Rounded.Movie else Icons.Outlined.Movie,
+                selected = selectedTab == MainTab.VOD,
+                testTag = "rail_vod",
+                accentColor = accent.primary,
+                activeBg = accent.activeCardBg,
+                onClick = { onTabSelected(MainTab.VOD) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            BottomTabItem(
+                label = strings.tabSeries,
+                icon = if (selectedTab == MainTab.SERIES) Icons.Rounded.VideoLibrary else Icons.Outlined.VideoLibrary,
+                selected = selectedTab == MainTab.SERIES,
+                testTag = "rail_series",
+                accentColor = accent.primary,
+                activeBg = accent.activeCardBg,
+                onClick = { onTabSelected(MainTab.SERIES) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            BottomTabItem(
+                label = strings.tabSettings,
+                icon = if (selectedTab == MainTab.SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
+                selected = selectedTab == MainTab.SETTINGS,
+                testTag = "rail_settings",
+                accentColor = accent.primary,
+                activeBg = accent.activeCardBg,
+                onClick = { onTabSelected(MainTab.SETTINGS) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Column(modifier = Modifier.fillMaxHeight().width(1.dp).background(ObsidianDivider)) {}
     }
 }

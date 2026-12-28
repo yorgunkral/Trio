@@ -1,7 +1,9 @@
 package com.example
 
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -11,6 +13,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -25,16 +30,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.StartupScreenMode
 import com.example.data.local.StreamType
 import com.example.ui.TrioViewModel
 import com.example.ui.components.EngineDiagnosticsAndTracksSheet
 import com.example.ui.components.MainTab
 import com.example.ui.components.MiniNowPlayingBar
 import com.example.ui.components.TrioBottomBar
+import com.example.ui.components.TrioNavigationRail
 import com.example.ui.components.TrioTopBar
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.CategoryHideScreen
@@ -71,15 +81,46 @@ class MainActivity : ComponentActivity() {
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
             val appStrings = remember(prefs.language) { stringsFor(prefs.language) }
 
+            val baseDensity = LocalDensity.current
+            val scaledDensity = remember(baseDensity, prefs.uiScalePercent, prefs.fontScalePercent) {
+                Density(
+                    density = baseDensity.density * (prefs.uiScalePercent.coerceIn(85, 120) / 100f),
+                    fontScale = baseDensity.fontScale * (prefs.fontScalePercent.coerceIn(85, 130) / 100f)
+                )
+            }
+
             TrioTvTheme(accentTheme = prefs.accentTheme) {
-                CompositionLocalProvider(LocalAppStrings provides appStrings) {
+                CompositionLocalProvider(
+                    LocalAppStrings provides appStrings,
+                    LocalDensity provides scaledDensity
+                ) {
                     TrioTvRoot(
                         viewModel = viewModel,
                         onFullscreenChanged = { fullscreen -> updateSystemBarsAndOrientation(fullscreen) },
-                        onEnterPip = { enterPipIfSupported() }
+                        onEnterPip = { enterPipIfSupported() },
+                        onLaunchExternalPlayer = { url, title -> launchExternalPlayer(url, title) }
                     )
                 }
             }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val prefs = viewModel.preferences.value
+        if (prefs.autoPipOnLeave && viewModel.telemetry.value.isPlaying) {
+            enterPipIfSupported()
+        }
+    }
+
+    private fun launchExternalPlayer(url: String, title: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse(url), "video/*")
+                putExtra("title", title)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(Intent.createChooser(intent, "Oynatıcı seçin"))
         }
     }
 
@@ -127,11 +168,15 @@ class MainActivity : ComponentActivity() {
 private fun TrioTvRoot(
     viewModel: TrioViewModel,
     onFullscreenChanged: (Boolean) -> Unit,
-    onEnterPip: () -> Unit
+    onEnterPip: () -> Unit,
+    onLaunchExternalPlayer: (String, String) -> Unit
 ) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val activePlaylistId by viewModel.activePlaylistId.collectAsStateWithLifecycle()
+    val activePlaylist by viewModel.activePlaylist.collectAsStateWithLifecycle()
+    val errorLogs by viewModel.errorLogs.collectAsStateWithLifecycle()
+    val weatherInfo by viewModel.weatherInfo.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val liveStreams by viewModel.liveStreams.collectAsStateWithLifecycle()
     val vodStreams by viewModel.vodStreams.collectAsStateWithLifecycle()
@@ -201,9 +246,27 @@ private fun TrioTvRoot(
 
     val hasActivePlaylist = activePlaylistId > 0L
 
+    var startupApplied by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(prefs.startupScreen, prefs.askAccountOnStart) {
+        if (!startupApplied) {
+            startupApplied = true
+            selectedTab = when (prefs.startupScreen) {
+                StartupScreenMode.LIVE -> MainTab.LIVE
+                StartupScreenMode.CATEGORY -> MainTab.CATEGORY
+                StartupScreenMode.VOD -> MainTab.VOD
+                StartupScreenMode.SERIES -> MainTab.SERIES
+                StartupScreenMode.SETTINGS -> MainTab.SETTINGS
+            }
+            if (prefs.askAccountOnStart) {
+                showLoginScreen = true
+            }
         }
     }
 
@@ -211,11 +274,19 @@ private fun TrioTvRoot(
         onFullscreenChanged(isFullscreen)
     }
 
+    val weatherLabel = remember(weatherInfo, prefs.weatherCityId) {
+        val w = weatherInfo
+        if (prefs.weatherCityId.isBlank() || w == null) "" else "${w.cityName} ${w.tempC}°C"
+    }
+
     if (isFullscreen) {
         FullscreenPlayerScreen(
             engine = viewModel.playerEngine,
             telemetry = telemetry,
             aspectRatioMode = prefs.aspectRatio,
+            seekStepSeconds = prefs.seekStepSeconds,
+            showStreamInfoBadge = prefs.showStreamInfoBadge,
+            invertChannelKeys = prefs.invertChannelKeys,
             liveStreams = liveStreams,
             liveCategories = liveCategories,
             liveDisplayNames = liveDisplayNames,
@@ -260,40 +331,79 @@ private fun TrioTvRoot(
             }
         )
     } else {
-        Scaffold(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ObsidianBg),
-            containerColor = ObsidianBg,
-            topBar = {
-                TrioTopBar(
-                    showBackButton = showLoginScreen || showHideScreen || showQrScreen || showRadioScreen || showSuperLigScreen,
-                    onBackClick = {
-                        when {
-                            showLoginScreen -> {
-                                viewModel.clearSyncError()
-                                showLoginScreen = false
+                .background(ObsidianBg)
+        ) {
+            val useSideRail = maxWidth >= 720.dp
+            val inSubScreen = showLoginScreen || showHideScreen || showQrScreen || showRadioScreen || showSuperLigScreen
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = ObsidianBg,
+                topBar = {
+                    TrioTopBar(
+                        showBackButton = inSubScreen,
+                        clockFormat = prefs.clockFormat,
+                        weatherLabel = weatherLabel,
+                        onBackClick = {
+                            when {
+                                showLoginScreen -> {
+                                    viewModel.clearSyncError()
+                                    showLoginScreen = false
+                                }
+                                showHideScreen -> showHideScreen = false
+                                showQrScreen -> showQrScreen = false
+                                showRadioScreen -> showRadioScreen = false
+                                showSuperLigScreen -> showSuperLigScreen = false
                             }
-                            showHideScreen -> showHideScreen = false
-                            showQrScreen -> showQrScreen = false
-                            showRadioScreen -> showRadioScreen = false
-                            showSuperLigScreen -> showSuperLigScreen = false
+                        }
+                    )
+                },
+                bottomBar = {
+                    if (!inSubScreen) {
+                        Column {
+                            if (telemetry.url.isNotBlank() && selectedTab != MainTab.LIVE) {
+                                MiniNowPlayingBar(
+                                    telemetry = telemetry,
+                                    onOpenFullscreen = { isFullscreen = true },
+                                    onTogglePlayPause = { viewModel.playerEngine.togglePlayPause() },
+                                    onStop = { viewModel.stopPlayback() }
+                                )
+                            }
+                            if (!useSideRail) {
+                                TrioBottomBar(
+                                    selectedTab = selectedTab,
+                                    onTabSelected = { tab ->
+                                        selectedTab = tab
+                                        if (tab == MainTab.SETTINGS) {
+                                            viewModel.refreshCacheSize()
+                                            viewModel.refreshPanelInfo()
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
-                )
-            },
-            bottomBar = {
-                if (!showLoginScreen && !showHideScreen && !showQrScreen && !showRadioScreen && !showSuperLigScreen) {
-                    androidx.compose.foundation.layout.Column {
-                        if (telemetry.url.isNotBlank() && selectedTab != MainTab.LIVE) {
-                            MiniNowPlayingBar(
-                                telemetry = telemetry,
-                                onOpenFullscreen = { isFullscreen = true },
-                                onTogglePlayPause = { viewModel.playerEngine.togglePlayPause() },
-                                onStop = { viewModel.stopPlayback() }
-                            )
-                        }
-                        TrioBottomBar(
+                },
+                snackbarHost = {
+                    SnackbarHost(hostState = snackbarHostState) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            containerColor = ObsidianElevated,
+                            contentColor = TextPrimary,
+                            actionColor = accent.primary
+                        )
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useSideRail && !inSubScreen) {
+                        TrioNavigationRail(
                             selectedTab = selectedTab,
                             onTabSelected = { tab ->
                                 selectedTab = tab
@@ -304,24 +414,7 @@ private fun TrioTvRoot(
                             }
                         )
                     }
-                }
-            },
-            snackbarHost = {
-                SnackbarHost(hostState = snackbarHostState) { data ->
-                    Snackbar(
-                        snackbarData = data,
-                        containerColor = ObsidianElevated,
-                        contentColor = TextPrimary,
-                        actionColor = accent.primary
-                    )
-                }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                 if (showLoginScreen) {
                     PlaylistLoginScreen(
                         playlists = playlists,
@@ -498,7 +591,13 @@ private fun TrioTvRoot(
                             onCycleSortMode = { viewModel.cycleLiveSortMode() },
                             onToggleViewMode = { viewModel.toggleViewMode(StreamType.LIVE) },
                             onSearchQueryChange = { viewModel.setLiveSearch(it) },
-                            onChannelClick = { ch -> viewModel.playStreamItem(ch, isLive = true) },
+                            onChannelClick = { ch ->
+                                viewModel.playStreamItem(
+                                    item = ch,
+                                    isLive = true,
+                                    onLaunchExternal = onLaunchExternalPlayer
+                                )
+                            },
                             onToggleFavorite = { ch -> viewModel.toggleFavorite(ch) },
                             onToggleFullscreen = { isFullscreen = true },
                             onToggleRecord = { viewModel.toggleRecordCurrentStream() },
@@ -535,7 +634,8 @@ private fun TrioTvRoot(
                                 viewModel.playStreamItem(
                                     item = movie,
                                     isLive = false,
-                                    onOpenPlayer = { isFullscreen = true }
+                                    onOpenPlayer = { isFullscreen = true },
+                                    onLaunchExternal = onLaunchExternalPlayer
                                 )
                             },
                             onDownloadMovie = { movie -> viewModel.toggleDownloadVod(movie) },
@@ -572,7 +672,8 @@ private fun TrioTvRoot(
                                 viewModel.playEpisode(
                                     series = series,
                                     episode = ep,
-                                    onOpenPlayer = { isFullscreen = true }
+                                    onOpenPlayer = { isFullscreen = true },
+                                    onLaunchExternal = onLaunchExternalPlayer
                                 )
                             },
                             onToggleFavorite = { series -> viewModel.toggleFavorite(series) },
@@ -585,13 +686,27 @@ private fun TrioTvRoot(
 
                         MainTab.SETTINGS -> SettingsScreen(
                             preferences = prefs,
+                            activePlaylist = activePlaylist,
                             cacheSizeLabel = cacheSize,
                             panelDetails = panelDetails,
                             panelLoading = panelLoading,
+                            errorLogs = errorLogs,
                             onSelectLanguage = { viewModel.setLanguage(it) },
                             onSelectAspectRatio = { viewModel.setAspectRatio(it) },
                             onSelectTheme = { viewModel.setAccentTheme(it) },
                             onSelectUserAgent = { profile, custom -> viewModel.setUserAgentProfile(profile, custom) },
+                            onUpdatePrefs = { transform -> viewModel.updatePrefs(transform) },
+                            onSaveParentalPin = { enabled, pin -> viewModel.setParentalPin(enabled, pin) },
+                            onResetSettings = { viewModel.resetSettingsKeepingAccount() },
+                            onClearErrorLogs = { viewModel.clearErrorLogs() },
+                            onRefreshActivePlaylist = {
+                                val pl = activePlaylist
+                                if (pl != null) viewModel.refreshPlaylist(pl)
+                                else {
+                                    viewModel.clearSyncError()
+                                    showLoginScreen = true
+                                }
+                            },
                             onOpenPlaylistsLogin = {
                                 viewModel.clearSyncError()
                                 showLoginScreen = true
@@ -605,6 +720,8 @@ private fun TrioTvRoot(
                         )
                     }
                 }
+            }
+        }
             }
         }
     }

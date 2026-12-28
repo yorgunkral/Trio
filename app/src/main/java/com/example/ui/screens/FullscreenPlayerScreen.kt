@@ -2,15 +2,24 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import com.example.data.local.AspectRatioMode
 import com.example.data.local.CategoryCount
 import com.example.data.local.StreamItemEntity
@@ -26,6 +35,9 @@ fun FullscreenPlayerScreen(
     engine: TrioPlayerEngine,
     telemetry: PlayerTelemetry,
     aspectRatioMode: AspectRatioMode,
+    seekStepSeconds: Int,
+    showStreamInfoBadge: Boolean,
+    invertChannelKeys: Boolean,
     liveStreams: List<StreamItemEntity>,
     liveCategories: List<CategoryCount>,
     liveDisplayNames: Map<String, String>,
@@ -55,6 +67,13 @@ fun FullscreenPlayerScreen(
     onAddPlaylistClick: () -> Unit
 ) {
     var showDrawer by remember { mutableStateOf(false) }
+    val rootFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(showDrawer) {
+        if (!showDrawer) {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
 
     BackHandler {
         if (showDrawer) {
@@ -65,11 +84,85 @@ fun FullscreenPlayerScreen(
     }
 
     val initialDrawerTab = if (telemetry.isLive) StreamType.LIVE else StreamType.VOD
+    val seekMs = seekStepSeconds.coerceIn(5, 60) * 1000L
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (showDrawer || event.type != KeyEventType.KeyDown) {
+                    return@onPreviewKeyEvent false
+                }
+                val chUpAction = if (invertChannelKeys) onPreviousChannel else onNextChannel
+                val chDownAction = if (invertChannelKeys) onNextChannel else onPreviousChannel
+                when (event.key) {
+                    Key.DirectionUp, Key.ChannelUp -> {
+                        if (telemetry.isLive) {
+                            chUpAction()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionDown, Key.ChannelDown -> {
+                        if (telemetry.isLive) {
+                            chDownAction()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionLeft -> {
+                        if (telemetry.isLive) {
+                            showDrawer = true
+                        } else {
+                            engine.seekBy(-seekMs)
+                        }
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        if (telemetry.isLive) {
+                            showDrawer = true
+                        } else {
+                            engine.seekBy(seekMs)
+                        }
+                        true
+                    }
+                    Key.MediaRewind -> {
+                        if (!telemetry.isLive) engine.seekBy(-seekMs)
+                        true
+                    }
+                    Key.MediaFastForward -> {
+                        if (!telemetry.isLive) engine.seekBy(seekMs)
+                        true
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.MediaPlayPause, Key.Spacebar -> {
+                        engine.togglePlayPause()
+                        true
+                    }
+                    Key.MediaPlay -> {
+                        runCatching { engine.exoPlayer.play() }
+                        true
+                    }
+                    Key.MediaPause -> {
+                        runCatching { engine.exoPlayer.pause() }
+                        true
+                    }
+                    Key.MediaStop -> {
+                        engine.stop()
+                        onExitFullscreen()
+                        true
+                    }
+                    Key.Menu, Key.Info -> {
+                        showDrawer = true
+                        true
+                    }
+                    else -> false
+                }
+            }
     ) {
         TrioPlayerSurface(
             engine = engine,
@@ -87,6 +180,8 @@ fun FullscreenPlayerScreen(
             onOpenChannelsDrawer = { showDrawer = true },
             onBackClick = onExitFullscreen,
             drawerOpen = showDrawer,
+            seekStepSeconds = seekStepSeconds,
+            showStreamInfoBadge = showStreamInfoBadge,
             modifier = Modifier.fillMaxSize()
         )
 

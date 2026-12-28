@@ -184,12 +184,21 @@ internal fun AccentThemeSelectionDialog(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
-                                    .size(16.dp)
+                                    .size(20.dp)
                                     .clip(CircleShape)
-                                    .background(optionPalette.primary)
-                            )
+                                    .background(optionPalette.activeCardBg)
+                                    .border(2.dp, optionPalette.primary, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(optionPalette.primary)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(12.dp))
-                            Text(lbl, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(lbl, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                         }
                         if (selected) {
                             androidx.compose.material3.Icon(

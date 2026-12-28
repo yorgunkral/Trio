@@ -38,6 +38,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.ClockFormatMode
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -45,6 +46,7 @@ import com.example.ui.theme.LocalTrioAccent
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianDivider
 import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -54,15 +56,17 @@ import java.util.Locale
 fun TrioTopBar(
     showBackButton: Boolean = false,
     onBackClick: () -> Unit = {},
+    clockFormat: ClockFormatMode = ClockFormatMode.HOUR_24,
+    weatherLabel: String = "",
     modifier: Modifier = Modifier
 ) {
     val accent = LocalTrioAccent.current
     val strings = LocalAppStrings.current
-    var clockText by remember { mutableStateOf(formatNow()) }
+    var clockText by remember(clockFormat) { mutableStateOf(formatNow(clockFormat)) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(clockFormat) {
         while (true) {
-            clockText = formatNow()
+            clockText = formatNow(clockFormat)
             delay(1000L)
         }
     }
@@ -131,21 +135,35 @@ fun TrioTopBar(
                 )
             }
 
-            Text(
-                text = clockText,
-                color = TextPrimary,
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 16.sp,
-                letterSpacing = 0.6.sp,
-                modifier = Modifier.testTag("live_clock_text")
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (weatherLabel.isNotBlank()) {
+                    Text(
+                        text = weatherLabel,
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(end = 10.dp)
+                    )
+                }
+                Text(
+                    text = clockText,
+                    color = TextPrimary,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    letterSpacing = 0.6.sp,
+                    modifier = Modifier.testTag("live_clock_text")
+                )
+            }
         }
         HorizontalDivider(color = ObsidianDivider, thickness = 1.dp)
     }
 }
 
-private fun formatNow(): String {
-    val sdf = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-    return sdf.format(Date())
+private fun formatNow(mode: ClockFormatMode): String {
+    val pattern = when (mode) {
+        ClockFormatMode.HOUR_12 -> "hh:mm:ss a"
+        ClockFormatMode.HOUR_24, ClockFormatMode.AUTO -> "HH:mm:ss"
+    }
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date())
 }

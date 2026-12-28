@@ -11,6 +11,8 @@ import com.example.data.local.CategoryConfigStore
 import com.example.data.local.CategoryCount
 import com.example.data.local.ContentViewMode
 import com.example.data.local.EpgProgramEntity
+import com.example.data.local.ErrorLogEntry
+import com.example.data.local.ErrorLogStore
 import com.example.data.local.ManagedCategory
 import com.example.data.local.PanelDetails
 import com.example.data.local.PlaylistEntity
@@ -27,6 +29,7 @@ import com.example.data.remote.ImportedPlaylistPayload
 import com.example.data.remote.RadioStation
 import com.example.data.remote.SeriesGrouper
 import com.example.data.remote.SuperLigData
+import com.example.data.remote.WeatherInfo
 import com.example.data.repository.IptvRepository
 import com.example.player.MediaDownloadState
 import com.example.player.PlayerTelemetry
@@ -81,6 +84,23 @@ class TrioViewModel(
     }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), -1L)
 
+    val activePlaylist: StateFlow<PlaylistEntity?> = combine(activePlaylistId, playlists) { pid, list ->
+        list.firstOrNull { it.id == pid }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val errorLogs: StateFlow<List<ErrorLogEntry>> = ErrorLogStore.entries
+
+    private val _parentalUnlocked = MutableStateFlow(false)
+    val parentalUnlocked: StateFlow<Boolean> = _parentalUnlocked.asStateFlow()
+
+    private val _weatherInfo = MutableStateFlow<WeatherInfo?>(null)
+    val weatherInfo: StateFlow<WeatherInfo?> = _weatherInfo.asStateFlow()
+
+    private val parentalLockActive: StateFlow<Boolean> = combine(preferences, _parentalUnlocked) { p, unlocked ->
+        p.parentalEnabled && p.parentalPin.isNotBlank() && !unlocked
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     private val allCategoryConfigs: StateFlow<Map<String, CategoryConfig>> = preferences
         .map { CategoryConfigStore.parseAll(it.categoryConfigsJson) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
@@ -133,17 +153,20 @@ class TrioViewModel(
         CategoryConfigStore.buildManagedList(raw, cfg)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val liveCategories: StateFlow<List<CategoryCount>> = liveManagedCategories
-        .map { list -> list.filter { !it.isHidden && !it.isCustom }.map { CategoryCount(it.originalName, it.count) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val liveCategories: StateFlow<List<CategoryCount>> = combine(liveManagedCategories, parentalLockActive) { list, locked ->
+        list.filter { !it.isHidden && !it.isCustom && (!locked || !isAdultCategory(it.originalName)) }
+            .map { CategoryCount(it.originalName, it.count) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val vodCategories: StateFlow<List<CategoryCount>> = vodManagedCategories
-        .map { list -> list.filter { !it.isHidden && !it.isCustom }.map { CategoryCount(it.originalName, it.count) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val vodCategories: StateFlow<List<CategoryCount>> = combine(vodManagedCategories, parentalLockActive) { list, locked ->
+        list.filter { !it.isHidden && !it.isCustom && (!locked || !isAdultCategory(it.originalName)) }
+            .map { CategoryCount(it.originalName, it.count) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val seriesCategories: StateFlow<List<CategoryCount>> = seriesManagedCategories
-        .map { list -> list.filter { !it.isHidden && !it.isCustom }.map { CategoryCount(it.originalName, it.count) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val seriesCategories: StateFlow<List<CategoryCount>> = combine(seriesManagedCategories, parentalLockActive) { list, locked ->
+        list.filter { !it.isHidden && !it.isCustom && (!locked || !isAdultCategory(it.originalName)) }
+            .map { CategoryCount(it.originalName, it.count) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val liveDisplayNames: StateFlow<Map<String, String>> = liveManagedCategories
         .map { list -> list.associate { it.originalName to it.displayName } }
@@ -234,13 +257,17 @@ class TrioViewModel(
             liveSearch.debounce(160L),
             liveLimit
         ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, SortMode.DEFAULT) },
-        combine(liveSortMode, liveCategoryConfig) { sortMode, cfg -> sortMode to cfg.hidden }
-    ) { params, (sortMode, hidden) -> Triple(params.copy(sortMode = sortMode), hidden, sortMode) }
+        combine(liveSortMode, liveCategoryConfig, parentalLockActive) { sortMode, cfg, locked -> Triple(sortMode, cfg.hidden, locked) }
+    ) { params, (sortMode, hidden, locked) -> FilterExecution(params.copy(sortMode = sortMode), hidden, locked) }
         .distinctUntilChanged()
-        .flatMapLatest { (f, hidden, sortMode) ->
+        .flatMapLatest { (f, hidden, locked) ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.LIVE, f.category, f.favoritesOnly, f.query, f.limit, sortMode)
-                .map { list -> if (hidden.isEmpty()) list else list.filter { it.groupName !in hidden } }
+            else repository.observeStreams(f.playlistId, StreamType.LIVE, f.category, f.favoritesOnly, f.query, f.limit, f.sortMode)
+                .map { list ->
+                    list.filter { item ->
+                        item.groupName !in hidden && (!locked || !isAdultCategory(item.groupName))
+                    }
+                }
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -253,13 +280,17 @@ class TrioViewModel(
             vodSearch.debounce(160L),
             vodLimit
         ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, SortMode.AZ) },
-        combine(vodSortMode, vodCategoryConfig) { sortMode, cfg -> sortMode to cfg.hidden }
-    ) { params, (sortMode, hidden) -> Triple(params.copy(sortMode = sortMode), hidden, sortMode) }
+        combine(vodSortMode, vodCategoryConfig, parentalLockActive) { sortMode, cfg, locked -> Triple(sortMode, cfg.hidden, locked) }
+    ) { params, (sortMode, hidden, locked) -> FilterExecution(params.copy(sortMode = sortMode), hidden, locked) }
         .distinctUntilChanged()
-        .flatMapLatest { (f, hidden, sortMode) ->
+        .flatMapLatest { (f, hidden, locked) ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.VOD, f.category, f.favoritesOnly, f.query, f.limit, sortMode)
-                .map { list -> if (hidden.isEmpty()) list else list.filter { it.groupName !in hidden } }
+            else repository.observeStreams(f.playlistId, StreamType.VOD, f.category, f.favoritesOnly, f.query, f.limit, f.sortMode)
+                .map { list ->
+                    list.filter { item ->
+                        item.groupName !in hidden && (!locked || !isAdultCategory(item.groupName))
+                    }
+                }
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -272,15 +303,17 @@ class TrioViewModel(
             seriesSearch.debounce(160L),
             seriesRawLimit
         ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, SortMode.AZ) },
-        combine(seriesSortMode, seriesCategoryConfig) { sortMode, cfg -> sortMode to cfg.hidden }
-    ) { params, (sortMode, hidden) -> Triple(params.copy(sortMode = sortMode), hidden, sortMode) }
+        combine(seriesSortMode, seriesCategoryConfig, parentalLockActive) { sortMode, cfg, locked -> Triple(sortMode, cfg.hidden, locked) }
+    ) { params, (sortMode, hidden, locked) -> FilterExecution(params.copy(sortMode = sortMode), hidden, locked) }
         .distinctUntilChanged()
-        .flatMapLatest { (f, hidden, sortMode) ->
+        .flatMapLatest { (f, hidden, locked) ->
             if (f.playlistId <= 0L) flowOf(emptyList())
             else repository.observeSeriesRaw(f.playlistId, f.category, f.favoritesOnly, f.query, f.limit)
                 .map { rawItems ->
-                    val visible = if (hidden.isEmpty()) rawItems else rawItems.filter { it.groupName !in hidden }
-                    SeriesGrouper.groupSeries(visible, sortMode)
+                    val visible = rawItems.filter { item ->
+                        item.groupName !in hidden && (!locked || !isAdultCategory(item.groupName))
+                    }
+                    SeriesGrouper.groupSeries(visible, f.sortMode)
                 }
         }
         .flowOn(Dispatchers.IO)
@@ -380,6 +413,8 @@ class TrioViewModel(
 
     private var syncJob: Job? = null
 
+    private var autoRefreshChecked = false
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.cleanupIncompletePlaylists() }
@@ -390,7 +425,34 @@ class TrioViewModel(
                 val ua = p.effectiveUserAgent
                 playerEngine.globalUserAgent = ua
                 repository.updateGlobalUserAgent(ua)
+                playerEngine.applyPreferences(p, repository.isOnCellular())
             }
+        }
+        viewModelScope.launch {
+            preferences
+                .map { it.weatherCityId }
+                .distinctUntilChanged()
+                .collect { cityId ->
+                    if (cityId.isBlank()) {
+                        _weatherInfo.value = null
+                    } else {
+                        repository.fetchWeather(cityId)
+                            .onSuccess { _weatherInfo.value = it }
+                    }
+                }
+        }
+        viewModelScope.launch {
+            combine(activePlaylist, preferences) { pl, p -> pl to p.autoRefreshInterval.hours }
+                .collect { (pl, intervalHours) ->
+                    if (!autoRefreshChecked && pl != null && intervalHours > 0) {
+                        autoRefreshChecked = true
+                        val elapsedMs = System.currentTimeMillis() - pl.lastSyncedAt
+                        val thresholdMs = intervalHours * 3_600_000L
+                        if (pl.lastSyncedAt > 0L && elapsedMs > thresholdMs && !_isSyncing.value) {
+                            refreshPlaylist(pl)
+                        }
+                    }
+                }
         }
         viewModelScope.launch {
             mediaManager.events.collect { msg ->
@@ -694,9 +756,22 @@ class TrioViewModel(
     fun playStreamItem(
         item: StreamItemEntity,
         isLive: Boolean,
-        onOpenPlayer: () -> Unit = {}
+        onOpenPlayer: () -> Unit = {},
+        onLaunchExternal: ((String, String) -> Unit)? = null
     ) {
+        val prefs = preferences.value
+        if (!prefs.allowCellularData && repository.isOnCellular()) {
+            viewModelScope.launch {
+                _snackbarEvents.emit("Mobil veriyle oynatma ayarlarda kapalı.")
+            }
+            return
+        }
         if (!item.streamUrl.startsWith("stalker://")) {
+            if (prefs.useExternalPlayer && onLaunchExternal != null) {
+                onLaunchExternal(item.streamUrl, item.name)
+                return
+            }
+            playerEngine.applyPreferences(prefs, repository.isOnCellular())
             playerEngine.playStream(
                 streamId = item.id,
                 title = item.name,
@@ -720,18 +795,24 @@ class TrioViewModel(
             try {
                 val playableUrl = repository.resolvePlayableUrl(item)
                 withContext(Dispatchers.Main) {
-                    playerEngine.playStream(
-                        streamId = item.id,
-                        title = item.name,
-                        url = playableUrl,
-                        isLive = isLive,
-                        userAgent = item.userAgent,
-                        referrer = item.referrer
-                    )
-                    onOpenPlayer()
+                    if (prefs.useExternalPlayer && onLaunchExternal != null) {
+                        onLaunchExternal(playableUrl, item.name)
+                    } else {
+                        playerEngine.applyPreferences(prefs, repository.isOnCellular())
+                        playerEngine.playStream(
+                            streamId = item.id,
+                            title = item.name,
+                            url = playableUrl,
+                            isLive = isLive,
+                            userAgent = item.userAgent,
+                            referrer = item.referrer
+                        )
+                        onOpenPlayer()
+                    }
                 }
                 launch(Dispatchers.IO) { runCatching { repository.markPlayed(item.id) } }
             } catch (t: Throwable) {
+                ErrorLogStore.record("Stalker", t.message ?: "Yayın açılamadı")
                 _snackbarEvents.emit(t.message ?: "Yayın açılamadı")
             }
         }
@@ -784,12 +865,26 @@ class TrioViewModel(
     fun playEpisode(
         series: StreamItemEntity,
         episode: SeriesEpisode,
-        onOpenPlayer: () -> Unit = {}
+        onOpenPlayer: () -> Unit = {},
+        onLaunchExternal: ((String, String) -> Unit)? = null
     ) {
+        val prefs = preferences.value
+        if (!prefs.allowCellularData && repository.isOnCellular()) {
+            viewModelScope.launch {
+                _snackbarEvents.emit("Mobil veriyle oynatma ayarlarda kapalı.")
+            }
+            return
+        }
         _selectedSeries.value = null
+        val fullTitle = "${series.name} · S${episode.seasonNumber}E${episode.episodeNumber} ${episode.title}"
+        if (prefs.useExternalPlayer && onLaunchExternal != null) {
+            onLaunchExternal(episode.streamUrl, fullTitle)
+            return
+        }
+        playerEngine.applyPreferences(prefs, repository.isOnCellular())
         playerEngine.playStream(
             streamId = series.id,
-            title = "${series.name} · S${episode.seasonNumber}E${episode.episodeNumber} ${episode.title}",
+            title = fullTitle,
             url = episode.streamUrl,
             isLive = false
         )
@@ -1007,6 +1102,53 @@ class TrioViewModel(
         }
     }
 
+    fun updatePrefs(transform: (UserPreferences) -> UserPreferences) {
+        viewModelScope.launch { repository.updatePrefs(transform) }
+    }
+
+    fun resetSettingsKeepingAccount() {
+        viewModelScope.launch {
+            repository.resetSettingsKeepingAccount()
+            _snackbarEvents.emit("Ayarlar sıfırlandı (listeniz ve dil korundu)")
+        }
+    }
+
+    fun clearErrorLogs() {
+        ErrorLogStore.clear()
+        viewModelScope.launch { _snackbarEvents.emit("Sorun kaydı temizlendi") }
+    }
+
+    fun unlockParentalWithPin(pin: String): Boolean {
+        val saved = preferences.value.parentalPin
+        return if (saved.isNotBlank() && saved == pin) {
+            _parentalUnlocked.value = true
+            true
+        } else {
+            false
+        }
+    }
+
+    fun setParentalPin(enabled: Boolean, pin: String) {
+        viewModelScope.launch {
+            repository.updatePrefs {
+                it.copy(
+                    parentalEnabled = enabled && pin.isNotBlank(),
+                    parentalPin = pin
+                )
+            }
+            if (enabled) _parentalUnlocked.value = false
+            _snackbarEvents.emit(if (enabled) "Ebeveyn kilidi aktif edildi" else "Ebeveyn kilidi kapatıldı")
+        }
+    }
+
+    fun refreshWeather() {
+        val cityId = preferences.value.weatherCityId
+        if (cityId.isBlank()) return
+        viewModelScope.launch {
+            repository.fetchWeather(cityId).onSuccess { _weatherInfo.value = it }
+        }
+    }
+
     fun loadRadioStations(countryCode: String?, tag: String?, query: String?) {
         viewModelScope.launch {
             _radioLoading.value = true
@@ -1088,6 +1230,19 @@ class TrioViewModel(
         seriesSearch.value = ""
         seriesFavoritesOnly.value = false
         seriesDisplayLimit.value = PAGE_SIZE
+    }
+
+    private data class FilterExecution(
+        val params: FilterParams,
+        val hidden: Set<String>,
+        val parentalLocked: Boolean
+    )
+
+    private fun isAdultCategory(name: String): Boolean {
+        val low = name.lowercase()
+        return low.contains("adult") || low.contains("18+") || low.contains("xxx") ||
+            low.contains("erotik") || low.contains("porno") || low.contains("yetişkin") ||
+            low.contains("yetiskin") || low.contains("sex") || low.contains("+18")
     }
 
     private data class FilterParams(

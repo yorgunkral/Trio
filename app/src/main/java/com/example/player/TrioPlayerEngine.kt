@@ -1,6 +1,7 @@
 package com.example.player
 
 import android.content.Context
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +31,9 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.data.local.AspectRatioMode
+import com.example.data.local.ErrorLogStore
+import com.example.data.local.UserPreferences
+import com.example.data.local.VideoQualityLimit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -129,6 +133,18 @@ class TrioPlayerEngine(
     @Volatile
     var globalUserAgent: String = DEFAULT_UA
 
+    @Volatile
+    private var backupStreamEnabled: Boolean = true
+
+    @Volatile
+    private var maxReconnectRetries: Int = 6
+
+    @Volatile
+    private var reconnectDelayMs: Long = 1500L
+
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var currentVolumeBoostMb: Int = 0
+
     private var currentUserAgent: String = DEFAULT_UA
     private var currentReferrer: String = ""
     val activeUserAgent: String get() = currentUserAgent
@@ -176,6 +192,7 @@ class TrioPlayerEngine(
                 val playing = exoPlayer.isPlaying
                 if (playbackState == Player.STATE_READY) {
                     retryCount = 0
+                    applyAudioBoostInternal(currentVolumeBoostMb)
                 }
                 if (playing || buffering) {
                     ensureProgressLoop()
@@ -214,7 +231,7 @@ class TrioPlayerEngine(
             override fun onPlayerError(error: PlaybackException) {
                 val current = _telemetry.value
                 // Smart IPTV fallback: try switching .m3u8 <-> .ts once on live streams
-                if (current.isLive && !triedFallbackUrl && current.url.isNotBlank()) {
+                if (current.isLive && backupStreamEnabled && !triedFallbackUrl && current.url.isNotBlank()) {
                     val altUrl = alternateLiveUrl(current.url)
                     if (altUrl != null) {
                         triedFallbackUrl = true
@@ -229,27 +246,80 @@ class TrioPlayerEngine(
                         return
                     }
                 }
-                // One quick reconnect retry for transient network drops on live TV
-                if (current.isLive && retryCount < 1 && current.url.isNotBlank()) {
+                // Reconnect retry honoring user's configured retry count & delay
+                if (current.isLive && retryCount < maxReconnectRetries && current.url.isNotBlank()) {
                     retryCount++
                     mainHandler.postDelayed({
                         if (_telemetry.value.url == current.url) {
                             exoPlayer.prepare()
                             exoPlayer.playWhenReady = true
                         }
-                    }, 900L)
+                    }, reconnectDelayMs.coerceIn(700L, 15_000L))
                     return
                 }
                 val httpCode = extractHttpCode(error)
+                val codeMsg = httpCode?.toString() ?: error.errorCodeName
+                ErrorLogStore.record("Oynatıcı", "${current.title}: $codeMsg")
                 _telemetry.update {
                     it.copy(
                         isBuffering = false,
                         isPlaying = false,
-                        errorMessage = httpCode?.toString() ?: error.errorCodeName
+                        errorMessage = codeMsg
                     )
                 }
             }
         })
+    }
+
+    fun applyPreferences(prefs: UserPreferences, isCellular: Boolean) {
+        globalUserAgent = prefs.effectiveUserAgent
+        backupStreamEnabled = prefs.backupStreamEnabled
+        maxReconnectRetries = prefs.reconnectRetries.coerceIn(0, 10)
+        reconnectDelayMs = (prefs.reconnectDelaySeconds.coerceIn(3, 30) * 1000L).coerceAtMost(6_000L)
+
+        val qualityLimit = if (isCellular && prefs.cellularMaxQuality != VideoQualityLimit.AUTO) {
+            prefs.cellularMaxQuality
+        } else {
+            prefs.maxVideoQuality
+        }
+
+        val builder = trackSelector.buildUponParameters()
+            .setMaxAudioChannelCount(if (prefs.preferMultichannelAudio) 8 else 2)
+        if (qualityLimit != VideoQualityLimit.AUTO) {
+            builder.setMaxVideoSize(qualityLimit.maxWidth, qualityLimit.maxHeight)
+        } else {
+            builder.clearVideoSizeConstraints()
+        }
+        if (prefs.preferredAudioLang.isNotBlank() && prefs.preferredAudioLang != "auto") {
+            builder.setPreferredAudioLanguage(prefs.preferredAudioLang)
+        }
+        if (prefs.preferredSubtitleLang.isNotBlank() && prefs.preferredSubtitleLang != "off") {
+            builder.setPreferredTextLanguage(prefs.preferredSubtitleLang)
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        } else if (prefs.preferredSubtitleLang == "off") {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        }
+        trackSelector.setParameters(builder.build())
+
+        val boostPercent = when {
+            prefs.volumeBoostPercent > 100 -> prefs.volumeBoostPercent
+            prefs.normalizeVolume -> 125
+            prefs.nightAudioMode -> 115
+            else -> 100
+        }
+        // Convert boost percentage (100%..200%) to millibels (0..1200 mB)
+        currentVolumeBoostMb = ((boostPercent - 100).coerceIn(0, 100) * 12)
+        applyAudioBoostInternal(currentVolumeBoostMb)
+    }
+
+    private fun applyAudioBoostInternal(gainMb: Int) {
+        val sessionId = runCatching { exoPlayer.audioSessionId }.getOrDefault(0)
+        if (sessionId <= 0) return
+        runCatching {
+            val enhancer = loudnessEnhancer ?: LoudnessEnhancer(sessionId).also { loudnessEnhancer = it }
+            enhancer.setTargetGain(gainMb)
+            enhancer.enabled = gainMb > 0
+        }
     }
 
     fun playStream(
@@ -400,6 +470,8 @@ class TrioPlayerEngine(
 
     fun release() {
         mainHandler.removeCallbacks(progressRunnable)
+        runCatching { loudnessEnhancer?.release() }
+        loudnessEnhancer = null
         exoPlayer.release()
     }
 

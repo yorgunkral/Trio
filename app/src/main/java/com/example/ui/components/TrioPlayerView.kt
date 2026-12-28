@@ -107,6 +107,8 @@ fun TrioPlayerSurface(
     onOpenChannelsDrawer: (() -> Unit)? = null,
     onBackClick: (() -> Unit)? = null,
     drawerOpen: Boolean = false,
+    seekStepSeconds: Int = 15,
+    showStreamInfoBadge: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalTrioAccent.current
@@ -406,13 +408,14 @@ fun TrioPlayerSurface(
                             }
                         }
                     } else {
+                        val stepLabel = seekStepSeconds.coerceIn(5, 60).toString()
                         SeekStepButton(
-                            label = "15",
+                            label = stepLabel,
                             isForward = false,
                             testTag = "player_rewind_15_button",
                             onClick = {
                                 controlsResetTick++
-                                engine.seekBy(-15_000L)
+                                engine.seekBy(-seekStepSeconds.coerceIn(5, 60) * 1000L)
                             }
                         )
                     }
@@ -460,13 +463,14 @@ fun TrioPlayerSurface(
                             }
                         }
                     } else {
+                        val stepLabel = seekStepSeconds.coerceIn(5, 60).toString()
                         SeekStepButton(
-                            label = "15",
+                            label = stepLabel,
                             isForward = true,
                             testTag = "player_forward_15_button",
                             onClick = {
                                 controlsResetTick++
-                                engine.seekBy(15_000L)
+                                engine.seekBy(seekStepSeconds.coerceIn(5, 60) * 1000L)
                             }
                         )
                     }
@@ -487,7 +491,7 @@ fun TrioPlayerSurface(
                         if (telemetry.fpsBadge.isNotBlank()) add(telemetry.fpsBadge)
                         if (telemetry.audioBadge.isNotBlank()) add(telemetry.audioBadge)
                     }
-                    if (badges.isNotEmpty()) {
+                    if (showStreamInfoBadge && badges.isNotEmpty()) {
                         Row(
                             modifier = Modifier
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
