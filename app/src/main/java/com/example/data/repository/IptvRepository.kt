@@ -21,7 +21,9 @@ import com.example.data.local.StreamType
 import com.example.data.local.SyncProgress
 import com.example.data.local.TrioDatabase
 import com.example.data.local.UserPreferences
+import com.example.data.remote.ImportedPlaylistPayload
 import com.example.data.remote.M3uParser
+import com.example.data.remote.QrTransferClient
 import com.example.data.remote.StalkerClient
 import com.example.data.remote.XmltvParser
 import com.example.data.remote.XtreamClient
@@ -639,4 +641,13 @@ class IptvRepository(
             runCatching { child.delete() }
         }
     }
+
+    suspend fun pingTv(baseUrl: String): Result<Unit> =
+        QrTransferClient.pingTv(httpClient, baseUrl)
+
+    suspend fun sendPlaylistToTv(
+        baseUrl: String,
+        token: String,
+        payload: ImportedPlaylistPayload
+    ): Result<String> = QrTransferClient.sendPlaylistToTv(httpClient, baseUrl, token, payload)
 }

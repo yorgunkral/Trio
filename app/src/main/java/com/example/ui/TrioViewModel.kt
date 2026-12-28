@@ -14,6 +14,7 @@ import com.example.data.local.EpgProgramEntity
 import com.example.data.local.ManagedCategory
 import com.example.data.local.PanelDetails
 import com.example.data.local.PlaylistEntity
+import com.example.data.local.PlaylistType
 import com.example.data.local.SeriesEpisode
 import com.example.data.local.SortMode
 import com.example.data.local.StreamItemEntity
@@ -21,6 +22,7 @@ import com.example.data.local.StreamType
 import com.example.data.local.SyncProgress
 import com.example.data.local.UserPreferences
 import com.example.data.remote.GroupedSeriesCard
+import com.example.data.remote.ImportedPlaylistPayload
 import com.example.data.remote.SeriesGrouper
 import com.example.data.repository.IptvRepository
 import com.example.player.MediaDownloadState
@@ -866,6 +868,37 @@ class TrioViewModel(
             }
         }
     }
+
+    fun importPlaylistFromQr(payload: ImportedPlaylistPayload, onSuccess: () -> Unit = {}) {
+        when (payload.type) {
+            PlaylistType.M3U -> addM3uPlaylist(
+                name = payload.name,
+                url = payload.url,
+                onSuccess = onSuccess
+            )
+            PlaylistType.XTREAM -> addXtreamPlaylist(
+                name = payload.name,
+                serverUrl = payload.url,
+                username = payload.username,
+                password = payload.password,
+                onSuccess = onSuccess
+            )
+            PlaylistType.STALKER -> addStalkerPlaylist(
+                name = payload.name,
+                portalUrl = payload.url,
+                mac = payload.mac,
+                onSuccess = onSuccess
+            )
+        }
+    }
+
+    suspend fun pingTv(baseUrl: String): Result<Unit> = repository.pingTv(baseUrl)
+
+    suspend fun sendPlaylistToTv(
+        baseUrl: String,
+        token: String,
+        payload: ImportedPlaylistPayload
+    ): Result<String> = repository.sendPlaylistToTv(baseUrl, token, payload)
 
     fun activatePlaylist(playlist: PlaylistEntity, onActivated: () -> Unit) {
         viewModelScope.launch {

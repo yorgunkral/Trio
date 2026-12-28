@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlaylistPlay
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
@@ -85,6 +86,7 @@ fun SettingsScreen(
     onSelectTheme: (AccentTheme) -> Unit,
     onOpenPlaylistsLogin: () -> Unit,
     onOpenCategoryHide: () -> Unit,
+    onOpenQrTransfer: () -> Unit,
     onClearCache: () -> Unit,
     onRefreshPanelInfo: () -> Unit,
     modifier: Modifier = Modifier
@@ -216,6 +218,53 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = strings.hideCategoriesSub,
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Full-width QR Code / TV Transfer card
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(ObsidianSurface)
+                    .border(1.dp, ObsidianBorder, RoundedCornerShape(18.dp))
+                    .clickable(onClick = onOpenQrTransfer)
+                    .testTag("settings_qr_transfer_card")
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accent.iconBadgeBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.QrCode2,
+                        contentDescription = strings.qrTransferTitle,
+                        tint = accent.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.qrTransferTitle,
+                        color = TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = strings.qrTransferSub,
                         color = TextSecondary,
                         fontSize = 12.sp,
                         maxLines = 1,

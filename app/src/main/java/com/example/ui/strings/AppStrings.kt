@@ -107,7 +107,10 @@ data class AppStrings(
     val showAction: String,
     val deleteCategory: String,
     val save: String,
-    val categoryNameHint: String
+    val categoryNameHint: String,
+    // QR Transfer
+    val qrTransferTitle: String,
+    val qrTransferSub: String
 )
 
 private val TurkishStrings = AppStrings(
@@ -210,7 +213,9 @@ private val TurkishStrings = AppStrings(
     showAction = "Göster",
     deleteCategory = "Kategoriyi sil",
     save = "Kaydet",
-    categoryNameHint = "Kategori adı"
+    categoryNameHint = "Kategori adı",
+    qrTransferTitle = "QR Kod / TV'ye Gönder",
+    qrTransferSub = "Telefondan TV'ye M3U, Xtream ve Stalker aktar"
 )
 
 private val EnglishStrings = AppStrings(
@@ -313,7 +318,9 @@ private val EnglishStrings = AppStrings(
     showAction = "Show",
     deleteCategory = "Delete category",
     save = "Save",
-    categoryNameHint = "Category name"
+    categoryNameHint = "Category name",
+    qrTransferTitle = "QR Code / Send to TV",
+    qrTransferSub = "Send M3U, Xtream & Stalker from phone to TV"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

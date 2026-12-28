@@ -41,6 +41,7 @@ import com.example.ui.screens.CategoryHideScreen
 import com.example.ui.screens.FullscreenPlayerScreen
 import com.example.ui.screens.LiveScreen
 import com.example.ui.screens.PlaylistLoginScreen
+import com.example.ui.screens.QrTransferScreen
 import com.example.ui.screens.SeriesEpisodesSheet
 import com.example.ui.screens.SeriesScreen
 import com.example.ui.screens.SettingsScreen
@@ -183,6 +184,7 @@ private fun TrioTvRoot(
     var selectedTab by remember { mutableStateOf(MainTab.LIVE) }
     var showLoginScreen by remember { mutableStateOf(false) }
     var showHideScreen by remember { mutableStateOf(false) }
+    var showQrScreen by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     var showTracksSheet by remember { mutableStateOf(false) }
 
@@ -254,19 +256,21 @@ private fun TrioTvRoot(
             containerColor = ObsidianBg,
             topBar = {
                 TrioTopBar(
-                    showBackButton = showLoginScreen || showHideScreen,
+                    showBackButton = showLoginScreen || showHideScreen || showQrScreen,
                     onBackClick = {
                         if (showLoginScreen) {
                             viewModel.clearSyncError()
                             showLoginScreen = false
                         } else if (showHideScreen) {
                             showHideScreen = false
+                        } else if (showQrScreen) {
+                            showQrScreen = false
                         }
                     }
                 )
             },
             bottomBar = {
-                if (!showLoginScreen && !showHideScreen) {
+                if (!showLoginScreen && !showHideScreen && !showQrScreen) {
                     androidx.compose.foundation.layout.Column {
                         if (telemetry.url.isNotBlank() && selectedTab != MainTab.LIVE) {
                             MiniNowPlayingBar(
@@ -386,6 +390,23 @@ private fun TrioTvRoot(
                             showLoginScreen = true
                         },
                         onBack = { showHideScreen = false }
+                    )
+                } else if (showQrScreen) {
+                    QrTransferScreen(
+                        playlists = playlists,
+                        isSyncing = isSyncing,
+                        syncProgress = syncProgress,
+                        onPlaylistReceived = { payload ->
+                            viewModel.importPlaylistFromQr(payload) {
+                                showQrScreen = false
+                                selectedTab = MainTab.LIVE
+                            }
+                        },
+                        onPingTv = { baseUrl -> viewModel.pingTv(baseUrl) },
+                        onSendToTv = { baseUrl, token, payload ->
+                            viewModel.sendPlaylistToTv(baseUrl, token, payload)
+                        },
+                        onBack = { showQrScreen = false }
                     )
                 } else {
                     when (selectedTab) {
@@ -539,6 +560,7 @@ private fun TrioTvRoot(
                                 showLoginScreen = true
                             },
                             onOpenCategoryHide = { showHideScreen = true },
+                            onOpenQrTransfer = { showQrScreen = true },
                             onClearCache = { viewModel.clearCache(strings.cacheClearedMsg) },
                             onRefreshPanelInfo = { viewModel.refreshPanelInfo() }
                         )
