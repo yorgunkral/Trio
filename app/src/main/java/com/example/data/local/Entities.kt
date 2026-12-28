@@ -118,7 +118,26 @@ data class PanelDetails(
     val liveCount: Int,
     val vodCount: Int,
     val seriesCount: Int,
-    val lastSyncedAt: Long
+    val lastSyncedAt: Long,
+    val auth: String = "",
+    val isTrial: String = "",
+    val createdAtDate: String = "",
+    val allowedFormats: String = "",
+    val message: String = "",
+    val port: String = "",
+    val httpsPort: String = "",
+    val rtmpPort: String = "",
+    val serverProtocol: String = "",
+    val serverTimeNow: String = "",
+    val serverVersion: String = "",
+    val liveCategoriesCount: Int = 0,
+    val vodCategoriesCount: Int = 0,
+    val seriesCategoriesCount: Int = 0,
+    val epgUrl: String = "",
+    val userAgentUsed: String = "",
+    val extraFields: List<Pair<String, String>> = emptyList(),
+    val fetchedLive: Boolean = false,
+    val fetchError: String? = null
 )
 
 data class SyncProgress(

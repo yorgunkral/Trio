@@ -110,7 +110,14 @@ data class AppStrings(
     val categoryNameHint: String,
     // QR Transfer
     val qrTransferTitle: String,
-    val qrTransferSub: String
+    val qrTransferSub: String,
+    // User Agent, Radio, Turkish League
+    val userAgentTitle: String,
+    val userAgentSub: String,
+    val radioTitle: String,
+    val radioSub: String,
+    val superLigTitle: String,
+    val superLigSub: String
 )
 
 private val TurkishStrings = AppStrings(
@@ -134,13 +141,13 @@ private val TurkishStrings = AppStrings(
     retry = "Tekrar Dene",
     buffering = "Yükleniyor...",
     languageTitle = "Dil",
-    languageSub = "Türkçe / English",
+    languageSub = "10 dil (TR, EN, DE, FR...)",
     screenSizeTitle = "Ekran Boyutu",
     screenSizeSub = "16:9, 4:3, Tam Ekran",
     playlistsLoginTitle = "Listelerim ve Giriş",
     playlistsLoginSub = "Hesap ve Oynatma Listeleri",
     panelInfoTitle = "Panel Bilgisi",
-    panelInfoSub = "Sunucu ve Abonelik Durumu",
+    panelInfoSub = "Tüm Sunucu ve Hesap Verileri",
     colorThemeTitle = "Renk ve Tema",
     colorThemeSubPrefix = "Koyu Tema",
     clearCacheTitle = "Önbellek Temizle",
@@ -215,7 +222,13 @@ private val TurkishStrings = AppStrings(
     save = "Kaydet",
     categoryNameHint = "Kategori adı",
     qrTransferTitle = "QR Kod / TV'ye Gönder",
-    qrTransferSub = "Telefondan TV'ye M3U, Xtream ve Stalker aktar"
+    qrTransferSub = "Telefondan TV'ye M3U, Xtream ve Stalker aktar",
+    userAgentTitle = "User Agent Profili",
+    userAgentSub = "Otomatik, Trio TV, VLC, Smart TV...",
+    radioTitle = "Radyo",
+    radioSub = "Canlı Türkiye ve dünya radyoları",
+    superLigTitle = "Türkiye Ligi",
+    superLigSub = "Puan durumu, fikstür, sonuçlar ve gol krallığı"
 )
 
 private val EnglishStrings = AppStrings(
@@ -239,13 +252,13 @@ private val EnglishStrings = AppStrings(
     retry = "Retry",
     buffering = "Buffering...",
     languageTitle = "Language",
-    languageSub = "Türkçe / English",
+    languageSub = "10 languages (TR, EN, DE...)",
     screenSizeTitle = "Screen Size",
     screenSizeSub = "16:9, 4:3, Full Screen",
     playlistsLoginTitle = "Playlists & Login",
     playlistsLoginSub = "Account and Playlists",
     panelInfoTitle = "Panel Info",
-    panelInfoSub = "Server and Subscription Status",
+    panelInfoSub = "All Server & Account Details",
     colorThemeTitle = "Color & Theme",
     colorThemeSubPrefix = "Dark Theme",
     clearCacheTitle = "Clear Cache",
@@ -320,12 +333,19 @@ private val EnglishStrings = AppStrings(
     save = "Save",
     categoryNameHint = "Category name",
     qrTransferTitle = "QR Code / Send to TV",
-    qrTransferSub = "Send M3U, Xtream & Stalker from phone to TV"
+    qrTransferSub = "Send M3U, Xtream & Stalker from phone to TV",
+    userAgentTitle = "User Agent Profile",
+    userAgentSub = "Auto, Trio TV, VLC, Smart TV...",
+    radioTitle = "Radio",
+    radioSub = "Live Turkey & world radio stations",
+    superLigTitle = "Turkish League",
+    superLigSub = "Standings, fixtures, scores & top scorers"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {
     AppLanguage.TR -> TurkishStrings
     AppLanguage.EN -> EnglishStrings
+    else -> extraStringsFor(language, EnglishStrings)
 }
 
 val LocalAppStrings = staticCompositionLocalOf { TurkishStrings }

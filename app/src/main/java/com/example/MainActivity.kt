@@ -42,9 +42,11 @@ import com.example.ui.screens.FullscreenPlayerScreen
 import com.example.ui.screens.LiveScreen
 import com.example.ui.screens.PlaylistLoginScreen
 import com.example.ui.screens.QrTransferScreen
+import com.example.ui.screens.RadioScreen
 import com.example.ui.screens.SeriesEpisodesSheet
 import com.example.ui.screens.SeriesScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SuperLigScreen
 import com.example.ui.screens.VodScreen
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.strings.stringsFor
@@ -173,6 +175,13 @@ private fun TrioTvRoot(
     val syncError by viewModel.syncError.collectAsStateWithLifecycle()
     val cacheSize by viewModel.cacheSize.collectAsStateWithLifecycle()
     val panelDetails by viewModel.panelDetails.collectAsStateWithLifecycle()
+    val panelLoading by viewModel.panelLoading.collectAsStateWithLifecycle()
+    val radioStations by viewModel.radioStations.collectAsStateWithLifecycle()
+    val radioLoading by viewModel.radioLoading.collectAsStateWithLifecycle()
+    val radioError by viewModel.radioError.collectAsStateWithLifecycle()
+    val superLigData by viewModel.superLigData.collectAsStateWithLifecycle()
+    val superLigLoading by viewModel.superLigLoading.collectAsStateWithLifecycle()
+    val superLigError by viewModel.superLigError.collectAsStateWithLifecycle()
     val selectedSeries by viewModel.selectedSeries.collectAsStateWithLifecycle()
     val episodes by viewModel.episodes.collectAsStateWithLifecycle()
     val episodesLoading by viewModel.episodesLoading.collectAsStateWithLifecycle()
@@ -185,6 +194,8 @@ private fun TrioTvRoot(
     var showLoginScreen by remember { mutableStateOf(false) }
     var showHideScreen by remember { mutableStateOf(false) }
     var showQrScreen by remember { mutableStateOf(false) }
+    var showRadioScreen by remember { mutableStateOf(false) }
+    var showSuperLigScreen by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     var showTracksSheet by remember { mutableStateOf(false) }
 
@@ -256,21 +267,23 @@ private fun TrioTvRoot(
             containerColor = ObsidianBg,
             topBar = {
                 TrioTopBar(
-                    showBackButton = showLoginScreen || showHideScreen || showQrScreen,
+                    showBackButton = showLoginScreen || showHideScreen || showQrScreen || showRadioScreen || showSuperLigScreen,
                     onBackClick = {
-                        if (showLoginScreen) {
-                            viewModel.clearSyncError()
-                            showLoginScreen = false
-                        } else if (showHideScreen) {
-                            showHideScreen = false
-                        } else if (showQrScreen) {
-                            showQrScreen = false
+                        when {
+                            showLoginScreen -> {
+                                viewModel.clearSyncError()
+                                showLoginScreen = false
+                            }
+                            showHideScreen -> showHideScreen = false
+                            showQrScreen -> showQrScreen = false
+                            showRadioScreen -> showRadioScreen = false
+                            showSuperLigScreen -> showSuperLigScreen = false
                         }
                     }
                 )
             },
             bottomBar = {
-                if (!showLoginScreen && !showHideScreen && !showQrScreen) {
+                if (!showLoginScreen && !showHideScreen && !showQrScreen && !showRadioScreen && !showSuperLigScreen) {
                     androidx.compose.foundation.layout.Column {
                         if (telemetry.url.isNotBlank() && selectedTab != MainTab.LIVE) {
                             MiniNowPlayingBar(
@@ -407,6 +420,28 @@ private fun TrioTvRoot(
                             viewModel.sendPlaylistToTv(baseUrl, token, payload)
                         },
                         onBack = { showQrScreen = false }
+                    )
+                } else if (showRadioScreen) {
+                    RadioScreen(
+                        stations = radioStations,
+                        isLoading = radioLoading,
+                        errorMessage = radioError,
+                        telemetry = telemetry,
+                        onLoadStations = { country, tag, query ->
+                            viewModel.loadRadioStations(country, tag, query)
+                        },
+                        onPlayStation = { station -> viewModel.playRadioStation(station) },
+                        onTogglePlayPause = { viewModel.playerEngine.togglePlayPause() },
+                        onStopPlayback = { viewModel.stopPlayback() },
+                        onBack = { showRadioScreen = false }
+                    )
+                } else if (showSuperLigScreen) {
+                    SuperLigScreen(
+                        data = superLigData,
+                        isLoading = superLigLoading,
+                        errorMessage = superLigError,
+                        onRefresh = { viewModel.refreshSuperLig() },
+                        onBack = { showSuperLigScreen = false }
                     )
                 } else {
                     when (selectedTab) {
@@ -552,15 +587,19 @@ private fun TrioTvRoot(
                             preferences = prefs,
                             cacheSizeLabel = cacheSize,
                             panelDetails = panelDetails,
+                            panelLoading = panelLoading,
                             onSelectLanguage = { viewModel.setLanguage(it) },
                             onSelectAspectRatio = { viewModel.setAspectRatio(it) },
                             onSelectTheme = { viewModel.setAccentTheme(it) },
+                            onSelectUserAgent = { profile, custom -> viewModel.setUserAgentProfile(profile, custom) },
                             onOpenPlaylistsLogin = {
                                 viewModel.clearSyncError()
                                 showLoginScreen = true
                             },
                             onOpenCategoryHide = { showHideScreen = true },
                             onOpenQrTransfer = { showQrScreen = true },
+                            onOpenRadio = { showRadioScreen = true },
+                            onOpenSuperLig = { showSuperLigScreen = true },
                             onClearCache = { viewModel.clearCache(strings.cacheClearedMsg) },
                             onRefreshPanelInfo = { viewModel.refreshPanelInfo() }
                         )

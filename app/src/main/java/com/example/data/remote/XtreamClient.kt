@@ -36,7 +36,34 @@ data class XtreamAccountInfo(
     val epgUrl: String
 )
 
+data class XtreamFullPanelData(
+    val status: String,
+    val auth: String,
+    val isTrial: String,
+    val expDateFormatted: String,
+    val createdAtFormatted: String,
+    val activeCons: String,
+    val maxCons: String,
+    val allowedFormats: String,
+    val message: String,
+    val serverUrl: String,
+    val port: String,
+    val httpsPort: String,
+    val rtmpPort: String,
+    val serverProtocol: String,
+    val timezone: String,
+    val serverTimeNow: String,
+    val epgUrl: String,
+    val liveCategoriesCount: Int,
+    val vodCategoriesCount: Int,
+    val seriesCategoriesCount: Int,
+    val extraFields: List<Pair<String, String>>
+)
+
 class XtreamClient(private val httpClient: OkHttpClient) {
+
+    @Volatile
+    var globalUserAgent: String = USER_AGENT
 
     private fun normalizeBaseUrl(rawUrl: String): String {
         var cleaned = rawUrl.trim().trimEnd('/')
@@ -64,7 +91,7 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         return Request.Builder()
             .url(urlBuilder.toString())
             .header("Accept", "*/*")
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", globalUserAgent.ifBlank { USER_AGENT })
             .header("Cache-Control", "no-store, no-cache")
             .header("Pragma", "no-cache")
             .get()
@@ -86,7 +113,7 @@ class XtreamClient(private val httpClient: OkHttpClient) {
         return Request.Builder()
             .url("$base/player_api.php")
             .header("Accept", "*/*")
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", globalUserAgent.ifBlank { USER_AGENT })
             .header("Cache-Control", "no-store, no-cache")
             .header("Pragma", "no-cache")
             .post(formBuilder.build())
@@ -192,6 +219,103 @@ class XtreamClient(private val httpClient: OkHttpClient) {
             serverUrl = base,
             timezone = timezone,
             epgUrl = epgUrl
+        )
+    }
+
+    suspend fun fetchFullPanelData(
+        rawServerUrl: String,
+        username: String,
+        password: String
+    ): XtreamFullPanelData = withContext(Dispatchers.IO) {
+        val base = normalizeBaseUrl(rawServerUrl)
+        val u = encode(username)
+        val p = encode(password)
+        val body = getApiJsonText(base, username, password)
+        val json = JSONObject(body)
+        val userInfo = json.optJSONObject("user_info")
+        val serverInfo = json.optJSONObject("server_info")
+
+        val extra = mutableListOf<Pair<String, String>>()
+        val knownUserKeys = setOf(
+            "username", "password", "message", "auth", "status",
+            "exp_date", "is_trial", "active_cons", "created_at",
+            "max_connections", "allowed_output_formats"
+        )
+        val knownServerKeys = setOf(
+            "url", "port", "https_port", "server_protocol",
+            "rtmp_port", "timezone", "time_now", "timestamp_now"
+        )
+
+        fun collectExtras(obj: JSONObject?, prefix: String, skip: Set<String>) {
+            if (obj == null) return
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (k in skip) continue
+                val v = obj.opt(k)?.toString()?.trim().orEmpty()
+                if (v.isNotBlank() && !v.equals("null", ignoreCase = true)) {
+                    extra.add("$prefix$k" to v.take(120))
+                }
+            }
+        }
+        collectExtras(userInfo, "", knownUserKeys)
+        collectExtras(serverInfo, "server.", knownServerKeys)
+
+        val allowedArr = userInfo?.optJSONArray("allowed_output_formats")
+        val allowedFormats = if (allowedArr != null) {
+            (0 until allowedArr.length()).mapNotNull { i ->
+                allowedArr.optString(i).takeIf { it.isNotBlank() }
+            }.joinToString(", ")
+        } else {
+            userInfo?.optString("allowed_output_formats").orEmpty().takeIf { it != "null" }.orEmpty()
+        }
+
+        val liveCatCount = runCatching {
+            fetchCategoryMap(base, username, password, "get_live_categories").size
+        }.getOrDefault(0)
+        val vodCatCount = runCatching {
+            fetchCategoryMap(base, username, password, "get_vod_categories").size
+        }.getOrDefault(0)
+        val seriesCatCount = runCatching {
+            fetchCategoryMap(base, username, password, "get_series_categories").size
+        }.getOrDefault(0)
+
+        val serverHostUrl = serverInfo?.optString("url").orEmpty().takeIf { it.isNotBlank() && it != "null" } ?: base
+        val isTrialRaw = userInfo?.optString("is_trial", "").orEmpty()
+        val isTrialLabel = when (isTrialRaw) {
+            "1", "true" -> "Evet (Deneme)"
+            "0", "false" -> "Hayır (Normal)"
+            else -> isTrialRaw
+        }
+        val authRaw = userInfo?.optString("auth", "").orEmpty()
+        val authLabel = when (authRaw) {
+            "1", "true" -> "Doğrulandı"
+            "0", "false" -> "Reddedildi"
+            else -> authRaw
+        }
+
+        XtreamFullPanelData(
+            status = userInfo?.optString("status", "").orEmpty().ifBlank { "Active" },
+            auth = authLabel,
+            isTrial = isTrialLabel,
+            expDateFormatted = formatExpDate(userInfo?.optString("exp_date", "").orEmpty()),
+            createdAtFormatted = formatExpDate(userInfo?.optString("created_at", "").orEmpty()),
+            activeCons = userInfo?.optString("active_cons", "0").orEmpty(),
+            maxCons = userInfo?.optString("max_connections", "").orEmpty(),
+            allowedFormats = allowedFormats,
+            message = userInfo?.optString("message", "").orEmpty().takeIf { it != "null" }.orEmpty(),
+            serverUrl = serverHostUrl,
+            port = serverInfo?.optString("port", "").orEmpty().takeIf { it != "null" }.orEmpty(),
+            httpsPort = serverInfo?.optString("https_port", "").orEmpty().takeIf { it != "null" }.orEmpty(),
+            rtmpPort = serverInfo?.optString("rtmp_port", "").orEmpty().takeIf { it != "null" }.orEmpty(),
+            serverProtocol = serverInfo?.optString("server_protocol", "").orEmpty().takeIf { it != "null" }.orEmpty(),
+            timezone = serverInfo?.optString("timezone", "").orEmpty().takeIf { it != "null" }.orEmpty(),
+            serverTimeNow = serverInfo?.optString("time_now", "").orEmpty().takeIf { it != "null" }.orEmpty(),
+            epgUrl = "$base/xmltv.php?username=$u&password=$p",
+            liveCategoriesCount = liveCatCount,
+            vodCategoriesCount = vodCatCount,
+            seriesCategoriesCount = seriesCatCount,
+            extraFields = extra
         )
     }
 

@@ -20,11 +20,16 @@ import com.example.data.local.StreamItemEntity
 import com.example.data.local.StreamType
 import com.example.data.local.SyncProgress
 import com.example.data.local.TrioDatabase
+import com.example.data.local.UserAgentProfile
 import com.example.data.local.UserPreferences
 import com.example.data.remote.ImportedPlaylistPayload
 import com.example.data.remote.M3uParser
 import com.example.data.remote.QrTransferClient
+import com.example.data.remote.RadioClient
+import com.example.data.remote.RadioStation
 import com.example.data.remote.StalkerClient
+import com.example.data.remote.SuperLigClient
+import com.example.data.remote.SuperLigData
 import com.example.data.remote.XmltvParser
 import com.example.data.remote.XtreamClient
 import kotlinx.coroutines.CancellationException
@@ -47,6 +52,18 @@ class IptvRepository(
 ) {
     private val xtreamClient = XtreamClient(httpClient)
     private val stalkerClient = StalkerClient(httpClient)
+    private val radioClient = RadioClient(httpClient)
+    private val superLigClient = SuperLigClient(httpClient)
+
+    @Volatile
+    private var activeUserAgent: String = "TrioTV/3.2 (Linux; Android) ExoPlayerLib/1.5.1"
+
+    fun updateGlobalUserAgent(ua: String) {
+        val clean = ua.trim().ifBlank { "TrioTV/3.2 (Linux; Android) ExoPlayerLib/1.5.1" }
+        activeUserAgent = clean
+        xtreamClient.globalUserAgent = clean
+        stalkerClient.globalUserAgent = clean
+    }
 
     val preferencesFlow: Flow<UserPreferences> = prefs.preferencesFlow
     val playlistsFlow: Flow<List<PlaylistEntity>> = playlistDao.observeAll()
@@ -143,6 +160,11 @@ class IptvRepository(
     suspend fun setLanguage(lang: AppLanguage) = prefs.setLanguage(lang)
     suspend fun setAspectRatio(mode: AspectRatioMode) = prefs.setAspectRatio(mode)
     suspend fun setAccentTheme(theme: AccentTheme) = prefs.setAccentTheme(theme)
+
+    suspend fun setUserAgentProfile(profile: UserAgentProfile, customValue: String = "") {
+        prefs.setUserAgentProfile(profile, customValue)
+        updateGlobalUserAgent(profile.resolve(customValue))
+    }
     suspend fun setViewMode(type: StreamType, mode: com.example.data.local.ContentViewMode) =
         prefs.setViewMode(type, mode)
     suspend fun setCategoriesCompact(compact: Boolean) =
@@ -453,24 +475,118 @@ class IptvRepository(
         }
     }
 
-    suspend fun getPanelDetails(playlistId: Long): PanelDetails? = withContext(Dispatchers.IO) {
-        val p = playlistDao.getById(playlistId) ?: return@withContext null
-        PanelDetails(
-            playlistName = p.name,
-            type = p.type,
-            serverUrl = p.panelServerUrl.ifEmpty { p.url },
-            username = p.username.ifEmpty { p.macAddress },
-            status = p.panelStatus.ifEmpty { "Active" },
-            expDate = p.panelExpDate,
-            activeCons = p.panelActiveCons,
-            maxCons = p.panelMaxCons,
-            timezone = p.panelTimezone,
-            liveCount = p.liveCount,
-            vodCount = p.vodCount,
-            seriesCount = p.seriesCount,
-            lastSyncedAt = p.lastSyncedAt
-        )
-    }
+    suspend fun getPanelDetails(playlistId: Long, fetchLive: Boolean = true): PanelDetails? =
+        withContext(Dispatchers.IO) {
+            val p = playlistDao.getById(playlistId) ?: return@withContext null
+            val liveCatLocal = runCatching { streamDao.countCategories(playlistId, StreamType.LIVE) }.getOrDefault(0)
+            val vodCatLocal = runCatching { streamDao.countCategories(playlistId, StreamType.VOD) }.getOrDefault(0)
+            val seriesCatLocal = runCatching { streamDao.countCategories(playlistId, StreamType.SERIES) }.getOrDefault(0)
+
+            val baseDetails = PanelDetails(
+                playlistName = p.name,
+                type = p.type,
+                serverUrl = p.panelServerUrl.ifEmpty { p.url },
+                username = p.username.ifEmpty { p.macAddress },
+                status = p.panelStatus.ifEmpty { "Active" },
+                expDate = p.panelExpDate,
+                activeCons = p.panelActiveCons,
+                maxCons = p.panelMaxCons,
+                timezone = p.panelTimezone,
+                liveCount = p.liveCount,
+                vodCount = p.vodCount,
+                seriesCount = p.seriesCount,
+                lastSyncedAt = p.lastSyncedAt,
+                liveCategoriesCount = liveCatLocal,
+                vodCategoriesCount = vodCatLocal,
+                seriesCategoriesCount = seriesCatLocal,
+                epgUrl = p.epgUrl,
+                userAgentUsed = activeUserAgent
+            )
+            if (!fetchLive) return@withContext baseDetails
+
+            val xtreamCreds = if (p.type == PlaylistType.XTREAM && p.username.isNotBlank() && p.password.isNotBlank()) {
+                XtreamUrlCreds(p.url, p.username, p.password)
+            } else if (p.type == PlaylistType.M3U) {
+                extractXtreamCredsFromM3uUrl(p.url)
+            } else {
+                null
+            }
+
+            if (xtreamCreds != null) {
+                return@withContext try {
+                    val live = xtreamClient.fetchFullPanelData(
+                        rawServerUrl = xtreamCreds.baseUrl,
+                        username = xtreamCreds.username,
+                        password = xtreamCreds.password
+                    )
+                    runCatching {
+                        playlistDao.update(
+                            p.copy(
+                                panelStatus = live.status,
+                                panelExpDate = live.expDateFormatted,
+                                panelActiveCons = live.activeCons,
+                                panelMaxCons = live.maxCons,
+                                panelServerUrl = live.serverUrl,
+                                panelTimezone = live.timezone
+                            )
+                        )
+                    }
+                    baseDetails.copy(
+                        serverUrl = live.serverUrl,
+                        username = xtreamCreds.username,
+                        status = live.status,
+                        expDate = live.expDateFormatted,
+                        activeCons = live.activeCons,
+                        maxCons = live.maxCons,
+                        timezone = live.timezone,
+                        auth = live.auth,
+                        isTrial = live.isTrial,
+                        createdAtDate = live.createdAtFormatted,
+                        allowedFormats = live.allowedFormats,
+                        message = live.message,
+                        port = live.port,
+                        httpsPort = live.httpsPort,
+                        rtmpPort = live.rtmpPort,
+                        serverProtocol = live.serverProtocol,
+                        serverTimeNow = live.serverTimeNow,
+                        epgUrl = live.epgUrl,
+                        liveCategoriesCount = if (live.liveCategoriesCount > 0) live.liveCategoriesCount else liveCatLocal,
+                        vodCategoriesCount = if (live.vodCategoriesCount > 0) live.vodCategoriesCount else vodCatLocal,
+                        seriesCategoriesCount = if (live.seriesCategoriesCount > 0) live.seriesCategoriesCount else seriesCatLocal,
+                        extraFields = live.extraFields,
+                        fetchedLive = true,
+                        fetchError = null
+                    )
+                } catch (t: Throwable) {
+                    baseDetails.copy(
+                        fetchedLive = false,
+                        fetchError = t.message ?: "Canlı panel verisi alınamadı"
+                    )
+                }
+            }
+
+            if (p.type == PlaylistType.STALKER && p.macAddress.isNotBlank()) {
+                return@withContext try {
+                    val data = stalkerClient.fetchFullProfileData(p.url, p.macAddress)
+                    val extras = data.entries.map { it.key to it.value }
+                    baseDetails.copy(
+                        status = data["status"] ?: data["account.status"] ?: baseDetails.status,
+                        expDate = data["expire_billing_date"] ?: data["account.end_date"] ?: baseDetails.expDate,
+                        timezone = data["default_timezone"] ?: baseDetails.timezone,
+                        extraFields = extras,
+                        fetchedLive = true,
+                        fetchError = null
+                    )
+                } catch (t: Throwable) {
+                    baseDetails.copy(
+                        fetchedLive = false,
+                        fetchError = t.message ?: "Stalker profil bilgisi alınamadı"
+                    )
+                }
+            }
+
+            baseDetails.copy(fetchedLive = true)
+        }
 
     suspend fun calculateCacheSizeMb(): String = withContext(Dispatchers.IO) {
         val bytes = directorySize(context.cacheDir) + (context.externalCacheDir?.let { directorySize(it) } ?: 0L)
@@ -496,7 +612,7 @@ class IptvRepository(
         onProgress(SyncProgress(stage = "Bağlanılıyor..."))
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "TrioTV/3.2 (Android; ExoPlayer)")
+            .header("User-Agent", activeUserAgent)
             .header("Accept", "*/*")
             .header("Cache-Control", "no-cache")
             .build()
@@ -650,4 +766,12 @@ class IptvRepository(
         token: String,
         payload: ImportedPlaylistPayload
     ): Result<String> = QrTransferClient.sendPlaylistToTv(httpClient, baseUrl, token, payload)
+
+    suspend fun fetchRadioStations(
+        countryCode: String? = "TR",
+        tag: String? = null,
+        query: String? = null
+    ): Result<List<RadioStation>> = radioClient.fetchStations(countryCode, tag, query)
+
+    suspend fun fetchSuperLigData(): Result<SuperLigData> = superLigClient.fetchAll()
 }

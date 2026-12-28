@@ -20,10 +20,13 @@ import com.example.data.local.SortMode
 import com.example.data.local.StreamItemEntity
 import com.example.data.local.StreamType
 import com.example.data.local.SyncProgress
+import com.example.data.local.UserAgentProfile
 import com.example.data.local.UserPreferences
 import com.example.data.remote.GroupedSeriesCard
 import com.example.data.remote.ImportedPlaylistPayload
+import com.example.data.remote.RadioStation
 import com.example.data.remote.SeriesGrouper
+import com.example.data.remote.SuperLigData
 import com.example.data.repository.IptvRepository
 import com.example.player.MediaDownloadState
 import com.example.player.PlayerTelemetry
@@ -342,6 +345,27 @@ class TrioViewModel(
     private val _panelDetails = MutableStateFlow<PanelDetails?>(null)
     val panelDetails: StateFlow<PanelDetails?> = _panelDetails.asStateFlow()
 
+    private val _panelLoading = MutableStateFlow(false)
+    val panelLoading: StateFlow<Boolean> = _panelLoading.asStateFlow()
+
+    private val _radioStations = MutableStateFlow<List<RadioStation>>(emptyList())
+    val radioStations: StateFlow<List<RadioStation>> = _radioStations.asStateFlow()
+
+    private val _radioLoading = MutableStateFlow(false)
+    val radioLoading: StateFlow<Boolean> = _radioLoading.asStateFlow()
+
+    private val _radioError = MutableStateFlow<String?>(null)
+    val radioError: StateFlow<String?> = _radioError.asStateFlow()
+
+    private val _superLigData = MutableStateFlow<SuperLigData?>(null)
+    val superLigData: StateFlow<SuperLigData?> = _superLigData.asStateFlow()
+
+    private val _superLigLoading = MutableStateFlow(false)
+    val superLigLoading: StateFlow<Boolean> = _superLigLoading.asStateFlow()
+
+    private val _superLigError = MutableStateFlow<String?>(null)
+    val superLigError: StateFlow<String?> = _superLigError.asStateFlow()
+
     private val _selectedSeries = MutableStateFlow<StreamItemEntity?>(null)
     val selectedSeries: StateFlow<StreamItemEntity?> = _selectedSeries.asStateFlow()
 
@@ -360,6 +384,13 @@ class TrioViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.cleanupIncompletePlaylists() }
             runCatching { repository.reclassifyExistingM3uPlaylists() }
+        }
+        viewModelScope.launch {
+            preferences.collect { p ->
+                val ua = p.effectiveUserAgent
+                playerEngine.globalUserAgent = ua
+                repository.updateGlobalUserAgent(ua)
+            }
         }
         viewModelScope.launch {
             mediaManager.events.collect { msg ->
@@ -966,6 +997,47 @@ class TrioViewModel(
         viewModelScope.launch { repository.setAccentTheme(theme) }
     }
 
+    fun setUserAgentProfile(profile: UserAgentProfile, customValue: String = "") {
+        val ua = profile.resolve(customValue)
+        playerEngine.globalUserAgent = ua
+        repository.updateGlobalUserAgent(ua)
+        viewModelScope.launch {
+            repository.setUserAgentProfile(profile, customValue)
+            _snackbarEvents.emit("User-Agent güncellendi: ${profile.labelTr}")
+        }
+    }
+
+    fun loadRadioStations(countryCode: String?, tag: String?, query: String?) {
+        viewModelScope.launch {
+            _radioLoading.value = true
+            _radioError.value = null
+            repository.fetchRadioStations(countryCode, tag, query)
+                .onSuccess { list -> _radioStations.value = list }
+                .onFailure { err -> _radioError.value = err.message ?: "Radyolar yüklenemedi" }
+            _radioLoading.value = false
+        }
+    }
+
+    fun playRadioStation(station: RadioStation) {
+        playerEngine.playStream(
+            streamId = -station.id.hashCode().toLong().coerceAtLeast(1L),
+            title = station.name,
+            url = station.streamUrl,
+            isLive = true
+        )
+    }
+
+    fun refreshSuperLig() {
+        viewModelScope.launch {
+            _superLigLoading.value = true
+            _superLigError.value = null
+            repository.fetchSuperLigData()
+                .onSuccess { d -> _superLigData.value = d }
+                .onFailure { err -> _superLigError.value = err.message ?: "Süper Lig verileri alınamadı" }
+            _superLigLoading.value = false
+        }
+    }
+
     fun selectAudioTrack(option: TrackOption) {
         playerEngine.selectAudioTrack(option)
     }
@@ -977,7 +1049,16 @@ class TrioViewModel(
     fun refreshPanelInfo() {
         viewModelScope.launch(Dispatchers.IO) {
             val pid = activePlaylistId.value
-            _panelDetails.value = if (pid > 0L) repository.getPanelDetails(pid) else null
+            if (pid <= 0L) {
+                _panelDetails.value = null
+                _panelLoading.value = false
+                return@launch
+            }
+            _panelLoading.value = true
+            // Show local cached fields immediately, then refresh all live server/account fields
+            _panelDetails.value = repository.getPanelDetails(pid, fetchLive = false)
+            _panelDetails.value = repository.getPanelDetails(pid, fetchLive = true)
+            _panelLoading.value = false
         }
     }
 

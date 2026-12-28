@@ -18,6 +18,9 @@ data class StalkerSession(
 
 class StalkerClient(private val httpClient: OkHttpClient) {
 
+    @Volatile
+    var globalUserAgent: String = ""
+
     private fun normalizePortalUrl(rawUrl: String): String {
         var cleaned = rawUrl.trim().trimEnd('/')
         if (!cleaned.startsWith("http://", ignoreCase = true) &&
@@ -47,9 +50,12 @@ class StalkerClient(private val httpClient: OkHttpClient) {
     ): String = withContext(Dispatchers.IO) {
         val encodedMac = URLEncoder.encode(mac.trim().uppercase(), "UTF-8")
         val sep = if (endpoint.contains("?")) "&" else "?"
+        val ua = globalUserAgent.ifBlank {
+            "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3"
+        }
         val requestBuilder = Request.Builder()
             .url("$endpoint$sep$query")
-            .header("User-Agent", "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3")
+            .header("User-Agent", ua)
             .header("Cookie", "mac=$encodedMac; stb_lang=en; timezone=Europe/Istanbul")
             .header("X-User-Agent", "Model: MAG250; Link: WiFi")
         if (token.isNotBlank()) {
@@ -181,5 +187,54 @@ class StalkerClient(private val httpClient: OkHttpClient) {
             throw IllegalStateException("Yayın bağlantısı oluşturulamadı")
         }
         return rawLink.replace(Regex("""^(ffmpeg|ffrt|ffrt2|ffrt3)\s+""", RegexOption.IGNORE_CASE), "").trim()
+    }
+
+    suspend fun fetchFullProfileData(
+        rawPortalUrl: String,
+        macAddress: String
+    ): Map<String, String> = withContext(Dispatchers.IO) {
+        val result = LinkedHashMap<String, String>()
+        val session = handshake(rawPortalUrl, macAddress)
+        result["api_endpoint"] = session.apiEndpoint
+        result["mac"] = session.macAddress
+        runCatching {
+            val profileBody = stalkerGet(
+                session.apiEndpoint,
+                session.macAddress,
+                session.token,
+                "type=stb&action=get_profile&hd=1&JsHttpRequest=1-xml"
+            )
+            val js = JSONObject(profileBody).optJSONObject("js")
+            if (js != null) {
+                val keys = js.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = js.opt(k)?.toString()?.trim().orEmpty()
+                    if (v.isNotBlank() && !v.equals("null", ignoreCase = true) && v.length <= 120) {
+                        result[k] = v
+                    }
+                }
+            }
+        }
+        runCatching {
+            val accBody = stalkerGet(
+                session.apiEndpoint,
+                session.macAddress,
+                session.token,
+                "type=account_info&action=get_main_info&JsHttpRequest=1-xml"
+            )
+            val js = JSONObject(accBody).optJSONObject("js")
+            if (js != null) {
+                val keys = js.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = js.opt(k)?.toString()?.trim().orEmpty()
+                    if (v.isNotBlank() && !v.equals("null", ignoreCase = true) && v.length <= 120) {
+                        result["account.$k"] = v
+                    }
+                }
+            }
+        }
+        result
     }
 }

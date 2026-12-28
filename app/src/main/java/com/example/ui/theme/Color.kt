@@ -42,19 +42,26 @@ fun accentPaletteFor(theme: AccentTheme): TrioAccentPalette = when (theme) {
         iconBadgeBg = TrioGoldBadgeBg,
         onPrimary = Color(0xFF141008)
     )
-    AccentTheme.EMERALD -> TrioAccentPalette(
-        primary = Color(0xFF2DD4A0),
-        primaryDeep = Color(0xFF10A37F),
-        activeCardBg = Color(0xFF0F2420),
-        iconBadgeBg = Color(0xFF122C27),
-        onPrimary = Color(0xFF061611)
+    AccentTheme.AMBER -> TrioAccentPalette(
+        primary = Color(0xFFF59E0B),
+        primaryDeep = Color(0xFFD97706),
+        activeCardBg = Color(0xFF291D0B),
+        iconBadgeBg = Color(0xFF31220C),
+        onPrimary = Color(0xFF160E03)
     )
-    AccentTheme.SAPPHIRE -> TrioAccentPalette(
-        primary = Color(0xFF56A0F5),
-        primaryDeep = Color(0xFF2B74D6),
-        activeCardBg = Color(0xFF111C2D),
-        iconBadgeBg = Color(0xFF15253B),
-        onPrimary = Color(0xFF06111F)
+    AccentTheme.SUNSET -> TrioAccentPalette(
+        primary = Color(0xFFFF7A3D),
+        primaryDeep = Color(0xFFEA580C),
+        activeCardBg = Color(0xFF2B180F),
+        iconBadgeBg = Color(0xFF331C11),
+        onPrimary = Color(0xFF1A0A04)
+    )
+    AccentTheme.CORAL -> TrioAccentPalette(
+        primary = Color(0xFFFB7185),
+        primaryDeep = Color(0xFFE11D48),
+        activeCardBg = Color(0xFF2B141A),
+        iconBadgeBg = Color(0xFF34171F),
+        onPrimary = Color(0xFF1B070C)
     )
     AccentTheme.RUBY -> TrioAccentPalette(
         primary = Color(0xFFF2646D),
@@ -63,11 +70,53 @@ fun accentPaletteFor(theme: AccentTheme): TrioAccentPalette = when (theme) {
         iconBadgeBg = Color(0xFF33181C),
         onPrimary = Color(0xFF1A0709)
     )
+    AccentTheme.ROSE -> TrioAccentPalette(
+        primary = Color(0xFFF472B6),
+        primaryDeep = Color(0xFFDB2777),
+        activeCardBg = Color(0xFF291321),
+        iconBadgeBg = Color(0xFF321728),
+        onPrimary = Color(0xFF1A0613)
+    )
     AccentTheme.AMETHYST -> TrioAccentPalette(
         primary = Color(0xFFB388FF),
         primaryDeep = Color(0xFF8C52FF),
         activeCardBg = Color(0xFF1E172E),
         iconBadgeBg = Color(0xFF251D38),
         onPrimary = Color(0xFF120826)
+    )
+    AccentTheme.INDIGO -> TrioAccentPalette(
+        primary = Color(0xFF818CF8),
+        primaryDeep = Color(0xFF4F46E5),
+        activeCardBg = Color(0xFF15172E),
+        iconBadgeBg = Color(0xFF1B1D39),
+        onPrimary = Color(0xFF0A0C22)
+    )
+    AccentTheme.SAPPHIRE -> TrioAccentPalette(
+        primary = Color(0xFF56A0F5),
+        primaryDeep = Color(0xFF2B74D6),
+        activeCardBg = Color(0xFF111C2D),
+        iconBadgeBg = Color(0xFF15253B),
+        onPrimary = Color(0xFF06111F)
+    )
+    AccentTheme.CYAN -> TrioAccentPalette(
+        primary = Color(0xFF22D3EE),
+        primaryDeep = Color(0xFF0891B2),
+        activeCardBg = Color(0xFF0D2329),
+        iconBadgeBg = Color(0xFF102B33),
+        onPrimary = Color(0xFF041418)
+    )
+    AccentTheme.EMERALD -> TrioAccentPalette(
+        primary = Color(0xFF2DD4A0),
+        primaryDeep = Color(0xFF10A37F),
+        activeCardBg = Color(0xFF0F2420),
+        iconBadgeBg = Color(0xFF122C27),
+        onPrimary = Color(0xFF061611)
+    )
+    AccentTheme.MINT -> TrioAccentPalette(
+        primary = Color(0xFF5EEAD4),
+        primaryDeep = Color(0xFF14B8A6),
+        activeCardBg = Color(0xFF0F2523),
+        iconBadgeBg = Color(0xFF132F2C),
+        onPrimary = Color(0xFF051816)
     )
 }

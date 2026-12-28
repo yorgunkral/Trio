@@ -126,6 +126,9 @@ class TrioPlayerEngine(
     private val _telemetry = MutableStateFlow(PlayerTelemetry())
     val telemetry: StateFlow<PlayerTelemetry> = _telemetry.asStateFlow()
 
+    @Volatile
+    var globalUserAgent: String = DEFAULT_UA
+
     private var currentUserAgent: String = DEFAULT_UA
     private var currentReferrer: String = ""
     val activeUserAgent: String get() = currentUserAgent
@@ -270,7 +273,7 @@ class TrioPlayerEngine(
 
         triedFallbackUrl = false
         retryCount = 0
-        currentUserAgent = parsedUa.ifBlank { DEFAULT_UA }
+        currentUserAgent = parsedUa.ifBlank { globalUserAgent.ifBlank { DEFAULT_UA } }
         currentReferrer = parsedRef
         startPlaybackInternal(streamId, title, cleanUrl, isLive, currentUserAgent, currentReferrer)
     }

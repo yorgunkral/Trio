@@ -135,6 +135,9 @@ interface StreamDao {
     )
     fun observeCategories(playlistId: Long, streamType: StreamType): Flow<List<CategoryCount>>
 
+    @Query("SELECT COUNT(DISTINCT groupName) FROM streams WHERE playlistId = :playlistId AND streamType = :streamType")
+    suspend fun countCategories(playlistId: Long, streamType: StreamType): Int
+
     @Query("SELECT COUNT(*) FROM streams WHERE playlistId = :playlistId AND streamType = :streamType")
     fun observeCount(playlistId: Long, streamType: StreamType): Flow<Int>
 
