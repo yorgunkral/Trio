@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Trio TV Android APK
 
 on:
   push:
@@ -25,15 +25,19 @@ jobs:
       - name: Ensure debug keystore exists
         run: |
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            if [ -f debug.keystore.base64 ]; then
+              tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
       - name: Prepare release keystore
@@ -42,8 +46,8 @@ jobs:
           RAW_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           RAW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          PASS_STORE="${RAW_STORE_PASSWORD:-RoketRelease2026}"
-          PASS_KEY="${RAW_KEY_PASSWORD:-RoketRelease2026}"
+          PASS_STORE="${RAW_STORE_PASSWORD:-TrioTvRelease2026}"
+          PASS_KEY="${RAW_KEY_PASSWORD:-TrioTvRelease2026}"
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
           else
@@ -56,7 +60,7 @@ jobs:
               -validity 10000 \
               -storepass "$PASS_STORE" \
               -keypass "$PASS_KEY" \
-              -dname "CN=RoketPlayer,O=Roket,C=TR"
+              -dname "CN=TrioTV,O=TrioTV,C=TR"
           fi
 
       - name: Make gradlew executable
@@ -68,20 +72,20 @@ jobs:
           RAW_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           RAW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          export STORE_PASSWORD="${RAW_STORE_PASSWORD:-RoketRelease2026}"
-          export KEY_PASSWORD="${RAW_KEY_PASSWORD:-RoketRelease2026}"
+          export STORE_PASSWORD="${RAW_STORE_PASSWORD:-TrioTvRelease2026}"
+          export KEY_PASSWORD="${RAW_KEY_PASSWORD:-TrioTvRelease2026}"
           ./gradlew :app:assembleDebug :app:assembleRelease --stacktrace
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Trio-debug-apk
+          name: TrioTV-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: Trio-release-apk
+          name: TrioTV-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
