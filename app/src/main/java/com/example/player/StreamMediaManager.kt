@@ -72,12 +72,93 @@ class StreamMediaManager(
     private var recordingJob: Job? = null
     private val downloadJobs = HashMap<String, Job>()
 
-    private data class ResolvedStreamTarget(
-        val url: String,
-        val userAgent: String,
-        val isHls: Boolean,
-        val initialResponse: Response? = null
-    )
+    private val teeLock = Any()
+    @Volatile
+    private var teeActive: Boolean = false
+    private var teeHandle: OutputHandle? = null
+    private var teeFileName: String = ""
+    private var teeTitle: String = ""
+    private var teeBytesWritten: Long = 0L
+    private var lastTeeNotifyMs: Long = 0L
+    private var teeWriteFailed: Boolean = false
+
+    /**
+     * Starts or stops zero-403 direct stream capture by teeing media bytes straight
+     * from ExoPlayer's active DataSource. Never opens a duplicate HTTP connection.
+     */
+    fun toggleTeeRecording(title: String, streamUrl: String) {
+        if (_recordingState.value.isRecording) {
+            stopRecording()
+            return
+        }
+        val cleanUrl = streamUrl.substringBefore('|').trim()
+        if (cleanUrl.isBlank()) {
+            _events.tryEmit("Kaydedilecek aktif yayın yok")
+            return
+        }
+        val safeName = title.ifBlank { "TrioTV_Kayit" }
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "${sanitizeFileName(safeName)}_${timestamp}.ts"
+
+        synchronized(teeLock) {
+            try {
+                val handle = openMediaOutput(fileName, "video/mp2t")
+                teeHandle = handle
+                teeFileName = fileName
+                teeTitle = safeName
+                teeBytesWritten = 0L
+                lastTeeNotifyMs = 0L
+                teeWriteFailed = false
+                teeActive = true
+                _recordingState.value = RecordingState(
+                    isRecording = true,
+                    title = safeName,
+                    streamUrl = cleanUrl,
+                    bytesWritten = 0L
+                )
+                _events.tryEmit("Kayıt başladı: $safeName")
+            } catch (t: Throwable) {
+                teeActive = false
+                teeHandle = null
+                val msg = t.localizedMessage ?: "Kayıt dosyası oluşturulamadı"
+                ErrorLogStore.record("Kayıt", "$safeName: $msg")
+                _events.tryEmit(msg)
+            }
+        }
+    }
+
+    /**
+     * Called on ExoPlayer's loader thread whenever binary media bytes are read.
+     * Non-blocking fast path when recording is inactive.
+     */
+    fun writeTeeBytes(buffer: ByteArray, offset: Int, length: Int) {
+        if (!teeActive || length <= 0) return
+        val shouldNotify: Long
+        synchronized(teeLock) {
+            if (!teeActive) return
+            val handle = teeHandle ?: return
+            try {
+                handle.outputStream.write(buffer, offset, length)
+                teeBytesWritten += length
+                val now = System.currentTimeMillis()
+                shouldNotify = if (now - lastTeeNotifyMs >= 350L) {
+                    lastTeeNotifyMs = now
+                    teeBytesWritten
+                } else {
+                    -1L
+                }
+            } catch (t: Throwable) {
+                if (!teeWriteFailed) {
+                    teeWriteFailed = true
+                    ErrorLogStore.record("Kayıt", "$teeTitle yazma hatası: ${t.localizedMessage}")
+                }
+                return
+            }
+        }
+        if (shouldNotify >= 0L) {
+            _recordingState.update { it.copy(bytesWritten = shouldNotify) }
+        }
+    }
 
     fun toggleRecording(
         title: String,
@@ -86,184 +167,45 @@ class StreamMediaManager(
         referrer: String = "",
         onReleaseDuplicatePlayer: (suspend () -> Unit)? = null
     ) {
-        if (_recordingState.value.isRecording) {
-            stopRecording()
-            return
-        }
-        val (cleanUrl, ua, ref) = parsePipeHeaders(rawUrl, userAgent, referrer)
-        if (cleanUrl.isBlank()) {
-            _events.tryEmit("Kaydedilecek aktif yayın yok")
-            return
-        }
-        startRecording(
-            title = title.ifBlank { "TrioTV_Kayit" },
-            url = cleanUrl,
-            userAgent = ua,
-            referrer = ref,
-            onReleaseDuplicatePlayer = onReleaseDuplicatePlayer
-        )
+        toggleTeeRecording(title = title, streamUrl = rawUrl)
     }
 
     fun stopRecording() {
-        val job = recordingJob ?: return
-        recordingJob = null
-        job.cancel()
-    }
-
-    private fun startRecording(
-        title: String,
-        url: String,
-        userAgent: String,
-        referrer: String,
-        onReleaseDuplicatePlayer: (suspend () -> Unit)?
-    ) {
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val safeTitle = sanitizeFileName(title)
-        val fileName = "${safeTitle}_${timestamp}.ts"
-
-        _recordingState.value = RecordingState(
-            isRecording = true,
-            title = title,
-            streamUrl = url,
-            bytesWritten = 0L
-        )
-        _events.tryEmit("Kayıt bağlanıyor...")
-
-        recordingJob = scope.launch {
-            var handle: OutputHandle? = null
-            var totalBytes = 0L
-            try {
-                val target = negotiateLiveTarget(
-                    originalUrl = url,
-                    preferredUa = userAgent,
-                    referrer = referrer,
-                    onReleaseDuplicatePlayer = onReleaseDuplicatePlayer
-                )
-                handle = openMediaOutput(fileName, "video/mp2t")
-                val out = handle.outputStream
-
-                _events.tryEmit("Kayıt başladı: $title")
-
-                if (target.isHls) {
-                    target.initialResponse?.close()
-                    totalBytes = recordHlsLoop(target.url, target.userAgent, referrer, out) { bytes ->
-                        _recordingState.update { it.copy(bytesWritten = bytes) }
-                    }
+        val job = recordingJob
+        if (job != null) {
+            recordingJob = null
+            job.cancel()
+        }
+        var finalizedHandle: OutputHandle? = null
+        var savedBytes = 0L
+        var savedName = ""
+        synchronized(teeLock) {
+            if (teeActive || teeHandle != null) {
+                teeActive = false
+                finalizedHandle = teeHandle
+                savedBytes = teeBytesWritten
+                savedName = teeFileName
+                teeHandle = null
+                teeFileName = ""
+                teeTitle = ""
+                teeBytesWritten = 0L
+                teeWriteFailed = false
+            }
+        }
+        if (finalizedHandle != null) {
+            val handleCopy = finalizedHandle!!
+            _recordingState.value = RecordingState()
+            scope.launch {
+                finishOutput(handleCopy, success = savedBytes > 0L)
+                if (savedBytes > 0L) {
+                    _events.tryEmit("Kayıt kaydedildi: $savedName (${formatBytes(savedBytes)})")
                 } else {
-                    val opened = target.initialResponse
-                    if (opened != null) {
-                        totalBytes = opened.use { resp ->
-                            streamResponseBody(resp, out) { bytes, _ ->
-                                _recordingState.update { it.copy(bytesWritten = bytes) }
-                            }
-                        }
-                    } else {
-                        totalBytes = downloadDirectToStream(
-                            url = target.url,
-                            userAgent = target.userAgent,
-                            referrer = referrer,
-                            out = out,
-                            onProgress = { bytes, _ ->
-                                _recordingState.update { it.copy(bytesWritten = bytes) }
-                            }
-                        )
-                    }
-                }
-
-                finishOutput(handle, success = totalBytes > 0L)
-                if (totalBytes > 0L) {
-                    _events.tryEmit("Kayıt kaydedildi: $fileName (${formatBytes(totalBytes)})")
-                } else {
-                    _events.tryEmit("Kayıt alınamadı (boş akış)")
-                }
-            } catch (_: CancellationException) {
-                finishOutput(handle, success = totalBytes > 0L)
-                if (totalBytes > 0L) {
-                    _events.tryEmit("Kayıt durduruldu ve kaydedildi: $fileName (${formatBytes(totalBytes)})")
-                } else {
-                    _events.tryEmit("Kayıt iptal edildi")
-                }
-            } catch (t: Throwable) {
-                finishOutput(handle, success = totalBytes > 0L)
-                val msg = t.localizedMessage ?: "Kayıt sırasında hata oluştu"
-                ErrorLogStore.record("Kayıt", "$title: $msg")
-                _events.tryEmit(msg)
-            } finally {
-                recordingJob = null
-                _recordingState.value = RecordingState()
-            }
-        }
-    }
-
-    /**
-     * Negotiates a working HTTP 200 live stream connection for recording.
-     * Many IPTV panels return HTTP 403 due to strict User-Agent checks, container restrictions
-     * (.ts vs .m3u8), or single-connection limits while the player is holding the stream open.
-     */
-    private suspend fun negotiateLiveTarget(
-        originalUrl: String,
-        preferredUa: String,
-        referrer: String,
-        onReleaseDuplicatePlayer: (suspend () -> Unit)?
-    ): ResolvedStreamTarget {
-        val candidateUrls = buildList {
-            add(originalUrl)
-            val alt = alternateStreamUrl(originalUrl)
-            if (alt != null && alt != originalUrl) add(alt)
-        }
-        val candidateUas = buildList {
-            val first = preferredUa.ifBlank { TrioPlayerEngine.DEFAULT_UA }
-            add(first)
-            for (ua in FALLBACK_USER_AGENTS) {
-                if (!contains(ua)) add(ua)
-            }
-        }
-
-        var lastCode = 0
-        // Pass 1: Try without interrupting live playback
-        for (url in candidateUrls) {
-            for (ua in candidateUas) {
-                val resp = runCatching { okHttpClient.newCall(buildRequest(url, ua, referrer)).execute() }.getOrNull()
-                    ?: continue
-                if (resp.isSuccessful) {
-                    val hls = isHlsUrl(url) || (resp.header("Content-Type")?.contains("mpegurl", true) == true)
-                    return ResolvedStreamTarget(url = url, userAgent = ua, isHls = hls, initialResponse = resp)
-                }
-                lastCode = resp.code
-                resp.close()
-                // Only keep rotating UA/format on auth/block statuses
-                if (lastCode !in listOf(401, 403, 404, 405, 406, 429, 503)) {
-                    error("Kayıt hatası: HTTP $lastCode")
+                    _events.tryEmit("Kayıt durduruldu (henüz veri alınamadı)")
                 }
             }
+        } else {
+            _recordingState.value = RecordingState()
         }
-
-        // Pass 2: If server still rejects (likely max_connections = 1), pause player & retry once
-        if (onReleaseDuplicatePlayer != null && (lastCode == 403 || lastCode == 401 || lastCode == 429 || lastCode == 503)) {
-            withContext(Dispatchers.Main) {
-                onReleaseDuplicatePlayer()
-            }
-            _events.tryEmit("Tek bağlantı sınırı algılandı, oynatıcı duraklatılıp kayıt deneniyor...")
-            delay(850L)
-
-            for (url in candidateUrls) {
-                for (ua in candidateUas.take(3)) {
-                    val resp = runCatching { okHttpClient.newCall(buildRequest(url, ua, referrer)).execute() }.getOrNull()
-                        ?: continue
-                    if (resp.isSuccessful) {
-                        val hls = isHlsUrl(url) || (resp.header("Content-Type")?.contains("mpegurl", true) == true)
-                        return ResolvedStreamTarget(url = url, userAgent = ua, isHls = hls, initialResponse = resp)
-                    }
-                    lastCode = resp.code
-                    resp.close()
-                }
-            }
-        }
-
-        if (lastCode == 403) {
-            error("Sunucu kayda izin vermedi (HTTP 403). Başka bir User-Agent deneyin veya oynatıcıyı durdurun.")
-        }
-        error("HTTP ${if (lastCode > 0) lastCode else "bağlantı hatası"}")
     }
 
     fun toggleDownload(
@@ -495,23 +437,12 @@ class StreamMediaManager(
 
     private fun buildRequest(url: String, userAgent: String, referrer: String): Request {
         val cleanRef = referrer.trim()
-        val origin = runCatching {
-            if (cleanRef.isNotBlank()) {
-                val u = Uri.parse(cleanRef)
-                if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) "${u.scheme}://${u.host}" else ""
-            } else ""
-        }.getOrDefault("")
         return Request.Builder()
             .url(url)
             .header("User-Agent", userAgent.ifBlank { TrioPlayerEngine.DEFAULT_UA })
             .header("Accept", "*/*")
-            .header("Accept-Encoding", "identity")
-            .header("Connection", "keep-alive")
-            .header("Cache-Control", "no-cache")
-            .header("Pragma", "no-cache")
             .apply {
                 if (cleanRef.isNotBlank()) header("Referer", cleanRef)
-                if (origin.isNotBlank()) header("Origin", origin)
             }
             .build()
     }

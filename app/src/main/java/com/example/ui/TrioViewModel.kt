@@ -516,18 +516,9 @@ class TrioViewModel(
 
     fun toggleRecordCurrentStream() {
         val cur = telemetry.value
-        val recordedUrl = cur.url
-        mediaManager.toggleRecording(
+        mediaManager.toggleTeeRecording(
             title = cur.title,
-            rawUrl = recordedUrl,
-            userAgent = playerEngine.activeUserAgent,
-            referrer = playerEngine.activeReferrer,
-            onReleaseDuplicatePlayer = {
-                if (telemetry.value.url == recordedUrl) {
-                    runCatching { playerEngine.exoPlayer.pause() }
-                    runCatching { playerEngine.stop() }
-                }
-            }
+            streamUrl = cur.url
         )
     }
 
@@ -780,6 +771,9 @@ class TrioViewModel(
             }
             return
         }
+        if (recordingState.value.isRecording && telemetry.value.streamId != item.id) {
+            mediaManager.stopRecording()
+        }
         if (!item.streamUrl.startsWith("stalker://")) {
             if (prefs.useExternalPlayer && onLaunchExternal != null) {
                 onLaunchExternal(item.streamUrl, item.name)
@@ -1011,19 +1005,27 @@ class TrioViewModel(
                 }
                 viewModelScope.launch {
                     val pid = activePlaylistId.value
-                    var matches = repository.searchStreamsForVoice(pid, query)
-                    // Try keyword fallback if full phrase had no hit
-                    if (matches.isEmpty()) {
-                        val parts = query.split(" ").filter { it.length >= 3 }.sortedByDescending { it.length }
-                        for (part in parts) {
-                            val found = repository.searchStreamsForVoice(pid, part)
-                            if (found.isNotEmpty()) {
-                                matches = found
-                                break
-                            }
+                    val spec = VoiceCommandProcessor.buildMatchSpec(query)
+                    val rawTokens = query.split(" ").filter { it.length >= 3 }
+                    val candidates = repository.searchStreamsForVoiceNormalized(
+                        playlistId = pid,
+                        compactTerms = spec.searchTerms,
+                        rawTokens = rawTokens
+                    )
+
+                    val ranked = candidates
+                        .map { item ->
+                            item to VoiceCommandProcessor.scoreCandidate(
+                                spec = spec,
+                                candidateName = item.name,
+                                streamType = item.streamType,
+                                preferredHint = action.preferredHint
+                            )
                         }
-                    }
-                    if (matches.isEmpty()) {
+                        .filter { it.second != Int.MAX_VALUE }
+                        .sortedBy { it.second }
+
+                    if (ranked.isEmpty()) {
                         when (action.preferredHint) {
                             StreamHint.VOD -> {
                                 setVodSearch(query)
@@ -1034,7 +1036,7 @@ class TrioViewModel(
                                 onOpenScreen(VoiceTargetScreen.SERIES)
                             }
                             else -> {
-                                setLiveSearch(query)
+                                setLiveSearch(spec.brandKeys.firstOrNull() ?: query)
                                 onOpenScreen(VoiceTargetScreen.LIVE)
                             }
                         }
@@ -1042,27 +1044,7 @@ class TrioViewModel(
                         return@launch
                     }
 
-                    val best = matches.sortedBy { item ->
-                        val typeRank = when (action.preferredHint) {
-                            StreamHint.LIVE -> if (item.streamType == StreamType.LIVE) 0 else 1
-                            StreamHint.VOD -> if (item.streamType == StreamType.VOD) 0 else 1
-                            StreamHint.SERIES -> if (item.streamType == StreamType.SERIES) 0 else 1
-                            StreamHint.ANY -> when (item.streamType) {
-                                StreamType.LIVE -> 0
-                                StreamType.VOD -> 1
-                                StreamType.SERIES -> 2
-                            }
-                        }
-                        val lowerName = item.name.lowercase()
-                        val lowerQ = query.lowercase()
-                        val matchRank = when {
-                            lowerName == lowerQ -> 0
-                            lowerName.startsWith(lowerQ) -> 1
-                            lowerName.contains(lowerQ) -> 2
-                            else -> 3
-                        }
-                        typeRank * 10 + matchRank
-                    }.first()
+                    val best = ranked.first().first
 
                     when (best.streamType) {
                         StreamType.LIVE -> {
@@ -1118,6 +1100,9 @@ class TrioViewModel(
     }
 
     fun stopPlayback() {
+        if (recordingState.value.isRecording) {
+            mediaManager.stopRecording()
+        }
         playerEngine.stop()
     }
 

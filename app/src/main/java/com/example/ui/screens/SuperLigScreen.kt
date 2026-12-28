@@ -26,6 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -94,10 +96,22 @@ fun SuperLigScreen(
     val accent = LocalTrioAccent.current
     var activeTab by remember { mutableStateOf(SuperLigTab.MATCHES) }
     var matchFilter by remember { mutableStateOf(MatchFilter.ALL) }
+    var autoTabSelected by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (data == null && !isLoading) {
             onRefresh()
+        }
+    }
+
+    LaunchedEffect(data) {
+        if (data != null && !autoTabSelected) {
+            autoTabSelected = true
+            if (data.matches.isEmpty() && data.standings.isNotEmpty()) {
+                activeTab = SuperLigTab.STANDINGS
+            } else if (data.standings.isEmpty() && data.matches.isNotEmpty()) {
+                activeTab = SuperLigTab.MATCHES
+            }
         }
     }
 
@@ -198,8 +212,22 @@ fun SuperLigScreen(
                     }
                 }
                 errorMessage != null && data == null -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Text(errorMessage, color = LiveRed, fontSize = 13.sp, textAlign = TextAlign.Center)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Button(
+                            onClick = onRefresh,
+                            colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
+                            modifier = Modifier.testTag("superlig_retry_button")
+                        ) {
+                            Text("Tekrar Dene", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
                 data != null -> when (activeTab) {

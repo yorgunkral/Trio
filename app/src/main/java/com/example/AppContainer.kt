@@ -38,14 +38,17 @@ class AppContainer(context: Context) {
         httpClient = okHttpClient
     )
 
-    // Single unified player engine shared across Live, VOD, Series, Mini-Player, Fullscreen & PiP
-    val playerEngine: TrioPlayerEngine = TrioPlayerEngine(
+    val streamMediaManager: StreamMediaManager = StreamMediaManager(
         context = appContext,
         okHttpClient = okHttpClient
     )
 
-    val streamMediaManager: StreamMediaManager = StreamMediaManager(
+    // Single unified player engine shared across Live, VOD, Series, Mini-Player, Fullscreen & PiP
+    val playerEngine: TrioPlayerEngine = TrioPlayerEngine(
         context = appContext,
-        okHttpClient = okHttpClient
+        okHttpClient = okHttpClient,
+        onStreamBytes = { buffer, offset, length ->
+            streamMediaManager.writeTeeBytes(buffer, offset, length)
+        }
     )
 }

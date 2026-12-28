@@ -388,7 +388,11 @@ private fun TrioTvRoot(
             onAddPlaylistClick = {
                 isFullscreen = false
                 showLoginScreen = true
-            }
+            },
+            onVoiceCommandClick = startVoiceCommand,
+            isRecording = recordingState.isRecording,
+            recordingBytes = recordingState.bytesWritten,
+            onToggleRecord = { viewModel.toggleRecordCurrentStream() }
         )
     } else {
         BoxWithConstraints(
@@ -646,6 +650,7 @@ private fun TrioTvRoot(
                             viewMode = liveViewMode,
                             searchQuery = liveQuery,
                             isRecording = recordingState.isRecording,
+                            recordingBytes = recordingState.bytesWritten,
                             epgNowMap = epgNowMap,
                             onCategorySelected = { viewModel.setLiveCategory(it) },
                             onToggleFavoritesOnly = { viewModel.toggleLiveFavoritesOnly() },
@@ -669,6 +674,7 @@ private fun TrioTvRoot(
                                 viewModel.clearSyncError()
                                 showLoginScreen = true
                             },
+                            onVoiceCommandClick = startVoiceCommand,
                             onPreviousChannel = { viewModel.playAdjacentLiveChannel(-1) },
                             onNextChannel = { viewModel.playAdjacentLiveChannel(1) },
                             onLoadMore = { viewModel.loadMoreLive() }

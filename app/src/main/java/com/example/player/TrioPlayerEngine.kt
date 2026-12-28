@@ -17,6 +17,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -79,7 +80,8 @@ data class PlayerTelemetry(
 @OptIn(UnstableApi::class)
 class TrioPlayerEngine(
     context: Context,
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient,
+    private val onStreamBytes: ((ByteArray, Int, Int) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -475,18 +477,24 @@ class TrioPlayerEngine(
         exoPlayer.release()
     }
 
-    private fun createHttpDataSourceFactory(userAgent: String, referrer: String): OkHttpDataSource.Factory {
+    private fun createHttpDataSourceFactory(userAgent: String, referrer: String): DataSource.Factory {
         val headers = mutableMapOf<String, String>()
         if (referrer.isNotBlank()) {
             headers["Referer"] = referrer
         }
-        return OkHttpDataSource.Factory(okHttpClient)
+        val httpFactory = OkHttpDataSource.Factory(okHttpClient)
             .setUserAgent(userAgent.ifBlank { DEFAULT_UA })
             .apply {
                 if (headers.isNotEmpty()) {
                     setDefaultRequestProperties(headers)
                 }
             }
+        val sink = onStreamBytes
+        return if (sink != null) {
+            RecordingDataSourceFactory(upstreamFactory = httpFactory, onStreamBytes = sink)
+        } else {
+            httpFactory
+        }
     }
 
     private fun buildMediaSource(

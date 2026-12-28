@@ -102,6 +102,7 @@ fun LiveScreen(
     viewMode: ContentViewMode,
     searchQuery: String,
     isRecording: Boolean = false,
+    recordingBytes: Long = 0L,
     epgNowMap: Map<String, EpgProgramEntity>,
     onCategorySelected: (String) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
@@ -116,6 +117,7 @@ fun LiveScreen(
     onOpenTracksSheet: () -> Unit,
     onEnterPip: () -> Unit,
     onAddPlaylistClick: () -> Unit,
+    onVoiceCommandClick: (() -> Unit)? = null,
     onPreviousChannel: () -> Unit = {},
     onNextChannel: () -> Unit = {},
     onLoadMore: () -> Unit = {},
@@ -146,6 +148,10 @@ fun LiveScreen(
             onAddPlaylistClick = onAddPlaylistClick,
             onPreviousChannel = onPreviousChannel,
             onNextChannel = onNextChannel,
+            onVoiceCommandClick = onVoiceCommandClick,
+            isRecording = isRecording,
+            recordingBytes = recordingBytes,
+            onToggleRecord = onToggleRecord,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)

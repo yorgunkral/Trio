@@ -220,8 +220,32 @@ class IptvRepository(
     suspend fun searchStreamsForVoice(playlistId: Long, query: String): List<StreamItemEntity> =
         withContext(Dispatchers.IO) {
             if (playlistId <= 0L || query.isBlank()) return@withContext emptyList()
-            streamDao.searchByName(playlistId, query.trim(), 25)
+            streamDao.searchByName(playlistId, query.trim(), 60)
         }
+
+    suspend fun searchStreamsForVoiceNormalized(
+        playlistId: Long,
+        compactTerms: List<String>,
+        rawTokens: List<String>
+    ): List<StreamItemEntity> = withContext(Dispatchers.IO) {
+        if (playlistId <= 0L) return@withContext emptyList()
+        val found = LinkedHashMap<Long, StreamItemEntity>()
+        for (term in compactTerms.distinct()) {
+            if (term.length < 2) continue
+            for (item in streamDao.searchNormalized(playlistId, term, 120)) {
+                found.putIfAbsent(item.id, item)
+            }
+        }
+        if (found.isEmpty()) {
+            for (tok in rawTokens.distinct()) {
+                if (tok.length < 3) continue
+                for (item in streamDao.searchByName(playlistId, tok, 80)) {
+                    found.putIfAbsent(item.id, item)
+                }
+            }
+        }
+        found.values.toList()
+    }
 
     suspend fun addAndSyncM3u(
         name: String,

@@ -64,7 +64,11 @@ fun FullscreenPlayerScreen(
     onCycleAspectRatio: () -> Unit,
     onOpenTracksSheet: () -> Unit,
     onEnterPip: () -> Unit,
-    onAddPlaylistClick: () -> Unit
+    onAddPlaylistClick: () -> Unit,
+    onVoiceCommandClick: (() -> Unit)? = null,
+    isRecording: Boolean = false,
+    recordingBytes: Long = 0L,
+    onToggleRecord: (() -> Unit)? = null
 ) {
     var showDrawer by remember { mutableStateOf(false) }
     val rootFocusRequester = remember { FocusRequester() }
@@ -178,6 +182,10 @@ fun FullscreenPlayerScreen(
             onPreviousChannel = onPreviousChannel,
             onNextChannel = onNextChannel,
             onOpenChannelsDrawer = { showDrawer = true },
+            onVoiceCommandClick = onVoiceCommandClick,
+            isRecording = isRecording,
+            recordingBytes = recordingBytes,
+            onToggleRecord = onToggleRecord,
             onBackClick = onExitFullscreen,
             drawerOpen = showDrawer,
             seekStepSeconds = seekStepSeconds,

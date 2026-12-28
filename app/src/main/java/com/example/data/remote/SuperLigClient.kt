@@ -1,6 +1,9 @@
 package com.example.data.remote
 
+import com.example.data.local.ErrorLogStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -69,25 +72,31 @@ data class SuperLigData(
 class SuperLigClient(private val httpClient: OkHttpClient) {
 
     suspend fun fetchAll(): Result<SuperLigData> = withContext(Dispatchers.IO) {
+        val errors = mutableListOf<String>()
         try {
-            val standings = runCatching { fetchEspnStandings() }.getOrDefault(emptyList())
-                .ifEmpty { runCatching { fetchTheSportsDbStandings() }.getOrDefault(emptyList()) }
+            val (standingsPair, matches, topScorers) = coroutineScope {
+                val standingsDeferred = async { fetchStandingsWithFallbacks(errors) }
+                val matchesDeferred = async { fetchMatchesWithFallbacks(errors) }
+                val scorersDeferred = async { fetchTopScorersWithFallbacks(errors) }
+                Triple(standingsDeferred.await(), matchesDeferred.await(), scorersDeferred.await())
+            }
+            val (standings, detectedSeason) = standingsPair
 
-            val matches = runCatching { fetchEspnScoreboardWindow() }.getOrDefault(emptyList())
-                .ifEmpty { runCatching { fetchTheSportsDbMatches() }.getOrDefault(emptyList()) }
-
-            val topScorers = runCatching { fetchEspnTopScorers() }.getOrDefault(emptyList())
-
-            if (standings.isEmpty() && matches.isEmpty()) {
-                return@withContext Result.failure(
-                    IllegalStateException("Türkiye Süper Lig verileri şu an alınamadı. İnternet bağlantınızı kontrol edin.")
-                )
+            if (standings.isEmpty() && matches.isEmpty() && topScorers.isEmpty()) {
+                val reason = errors.firstOrNull()?.take(120)
+                val msg = if (!reason.isNullOrBlank()) {
+                    "Süper Lig verileri alınamadı ($reason). Tekrar deneyin."
+                } else {
+                    "Türkiye Süper Lig verileri şu an alınamadı. İnternet bağlantınızı kontrol edin."
+                }
+                ErrorLogStore.record("SuperLig", msg)
+                return@withContext Result.failure(IllegalStateException(msg))
             }
 
             val featured = pickFeaturedMatch(matches, standings)
             Result.success(
                 SuperLigData(
-                    seasonLabel = computeSeasonLabel(),
+                    seasonLabel = detectedSeason.ifBlank { computeSeasonLabel() },
                     standings = standings,
                     matches = matches,
                     featuredMatch = featured,
@@ -96,6 +105,7 @@ class SuperLigClient(private val httpClient: OkHttpClient) {
                 )
             )
         } catch (t: Throwable) {
+            ErrorLogStore.record("SuperLig", t.message ?: "Bilinmeyen hata")
             Result.failure(t)
         }
     }
@@ -103,8 +113,12 @@ class SuperLigClient(private val httpClient: OkHttpClient) {
     private fun getJson(url: String): String {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) TrioTV/3.2")
-            .header("Accept", "application/json")
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Language", "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7")
             .get()
             .build()
         httpClient.newCall(req).execute().use { resp ->
@@ -113,15 +127,76 @@ class SuperLigClient(private val httpClient: OkHttpClient) {
         }
     }
 
-    private fun fetchEspnStandings(): List<LeagueStandingRow> {
-        val body = getJson("https://site.api.espn.com/apis/v2/sports/soccer/tur.1/standings")
+    private fun fetchStandingsWithFallbacks(errors: MutableList<String>): Pair<List<LeagueStandingRow>, String> {
+        val cal = Calendar.getInstance()
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1
+        val activeStartYear = if (month >= 7) year else year - 1
+        val prevStartYear = activeStartYear - 1
+
+        val espnUrls = listOf(
+            "https://site.web.api.espn.com/apis/v2/sports/soccer/tur.1/standings",
+            "https://site.api.espn.com/apis/v2/sports/soccer/tur.1/standings",
+            "https://site.web.api.espn.com/apis/v2/sports/soccer/tur.1/standings?season=$activeStartYear",
+            "https://site.api.espn.com/apis/v2/sports/soccer/tur.1/standings?season=$activeStartYear",
+            "https://site.web.api.espn.com/apis/v2/sports/soccer/tur.1/standings?season=$prevStartYear"
+        )
+        for (url in espnUrls) {
+            try {
+                val (rows, season) = parseEspnStandings(getJson(url))
+                if (rows.isNotEmpty()) {
+                    return rows to season
+                }
+            } catch (t: Throwable) {
+                errors.add("ESPN puan: ${t.message}")
+            }
+        }
+
+        val seasons = listOf(
+            "$activeStartYear-${activeStartYear + 1}",
+            "$prevStartYear-$activeStartYear"
+        )
+        for (season in seasons) {
+            try {
+                val rows = fetchTheSportsDbStandings(season)
+                if (rows.isNotEmpty()) {
+                    return rows to "Trendyol Süper Lig $season"
+                }
+            } catch (t: Throwable) {
+                errors.add("TSDB puan ($season): ${t.message}")
+            }
+        }
+        return emptyList<LeagueStandingRow>() to ""
+    }
+
+    private fun parseEspnStandings(body: String): Pair<List<LeagueStandingRow>, String> {
+        if (body.isBlank()) return emptyList<LeagueStandingRow>() to ""
         val root = JSONObject(body)
-        val entries = root.optJSONArray("children")
+        val seasonName = root.optJSONArray("seasons")
             ?.optJSONObject(0)
-            ?.optJSONObject("standings")
-            ?.optJSONArray("entries")
-            ?: root.optJSONObject("standings")?.optJSONArray("entries")
-            ?: return emptyList()
+            ?.optString("displayName")
+            .orEmpty()
+            .ifBlank { root.optString("name") }
+
+        var entries: JSONArray? = null
+        val children = root.optJSONArray("children")
+        if (children != null) {
+            for (c in 0 until children.length()) {
+                val candidate = children.optJSONObject(c)
+                    ?.optJSONObject("standings")
+                    ?.optJSONArray("entries")
+                if (candidate != null && candidate.length() > 0) {
+                    entries = candidate
+                    break
+                }
+            }
+        }
+        if (entries == null) {
+            entries = root.optJSONObject("standings")?.optJSONArray("entries")
+        }
+        if (entries == null || entries.length() == 0) {
+            return emptyList<LeagueStandingRow>() to ""
+        }
 
         val rows = ArrayList<LeagueStandingRow>(entries.length())
         for (i in 0 until entries.length()) {
@@ -129,28 +204,38 @@ class SuperLigClient(private val httpClient: OkHttpClient) {
             val team = e.optJSONObject("team") ?: continue
             val logos = team.optJSONArray("logos")
             val logoUrl = logos?.optJSONObject(0)?.optString("href").orEmpty()
+                .ifBlank { team.optString("logo") }
             val statsMap = HashMap<String, Double>()
             val statsArr = e.optJSONArray("stats")
             if (statsArr != null) {
                 for (j in 0 until statsArr.length()) {
                     val s = statsArr.optJSONObject(j) ?: continue
                     val name = s.optString("name")
-                    if (name.isNotBlank()) {
-                        statsMap[name] = s.optDouble("value", 0.0)
+                    if (name.isBlank()) continue
+                    val value = if (s.has("value") && !s.isNull("value")) {
+                        s.optDouble("value", 0.0)
+                    } else {
+                        s.optString("displayValue").toDoubleOrNull() ?: 0.0
                     }
+                    statsMap[name] = value
                 }
             }
             val rank = statsMap["rank"]?.toInt()?.takeIf { it > 0 } ?: (i + 1)
             val noteColor = e.optJSONObject("note")?.optString("color").orEmpty()
+            val teamName = team.optString("displayName")
+                .ifBlank { team.optString("shortDisplayName") }
+                .ifBlank { team.optString("name") }
+            if (teamName.isBlank()) continue
+
             rows.add(
                 LeagueStandingRow(
                     rank = rank,
-                    teamId = team.optString("id"),
-                    teamName = team.optString("displayName").ifBlank { team.optString("name") },
+                    teamId = team.optString("id").ifBlank { teamName },
+                    teamName = teamName,
                     logoUrl = logoUrl,
                     played = (statsMap["gamesPlayed"] ?: 0.0).toInt(),
                     wins = (statsMap["wins"] ?: 0.0).toInt(),
-                    draws = (statsMap["ties"] ?: 0.0).toInt(),
+                    draws = (statsMap["ties"] ?: statsMap["draws"] ?: 0.0).toInt(),
                     losses = (statsMap["losses"] ?: 0.0).toInt(),
                     goalsFor = (statsMap["pointsFor"] ?: 0.0).toInt(),
                     goalsAgainst = (statsMap["pointsAgainst"] ?: 0.0).toInt(),
@@ -160,18 +245,95 @@ class SuperLigClient(private val httpClient: OkHttpClient) {
                 )
             )
         }
-        return rows.sortedBy { it.rank }
+        val label = if (seasonName.isNotBlank() && !seasonName.contains("Süper Lig", true)) {
+            "Trendyol Süper Lig · $seasonName"
+        } else {
+            seasonName
+        }
+        return rows.sortedBy { it.rank } to label
     }
 
-    private fun fetchEspnScoreboardWindow(): List<LeagueMatch> {
-        val fmt = SimpleDateFormat("yyyyMMdd", Locale.US)
-        val cal = Calendar.getInstance()
-        cal.add(Calendar.DAY_OF_YEAR, -28)
-        val start = fmt.format(cal.time)
-        cal.add(Calendar.DAY_OF_YEAR, 68) // -28 .. +40 days
-        val end = fmt.format(cal.time)
+    private fun fetchMatchesWithFallbacks(errors: MutableList<String>): List<LeagueMatch> {
+        val merged = LinkedHashMap<String, LeagueMatch>()
 
-        val body = getJson("https://site.api.espn.com/apis/site/v2/sports/soccer/tur.1/scoreboard?dates=$start-$end&limit=120")
+        fun addAll(items: List<LeagueMatch>) {
+            for (m in items) {
+                val key = m.id.ifBlank { "${m.homeTeam}_${m.awayTeam}_${m.dateMillis}" }
+                if (!merged.containsKey(key)) merged[key] = m
+            }
+        }
+
+        val fmt = SimpleDateFormat("yyyyMMdd", Locale.US)
+        val calShort = Calendar.getInstance()
+        calShort.add(Calendar.DAY_OF_YEAR, -14)
+        val shortStart = fmt.format(calShort.time)
+        calShort.add(Calendar.DAY_OF_YEAR, 35)
+        val shortEnd = fmt.format(calShort.time)
+
+        val calWide = Calendar.getInstance()
+        calWide.add(Calendar.DAY_OF_YEAR, -45)
+        val wideStart = fmt.format(calWide.time)
+        calWide.add(Calendar.DAY_OF_YEAR, 105)
+        val wideEnd = fmt.format(calWide.time)
+
+        val espnScoreboardUrls = listOf(
+            "https://site.api.espn.com/apis/site/v2/sports/soccer/tur.1/scoreboard",
+            "https://site.web.api.espn.com/apis/site/v2/sports/soccer/tur.1/scoreboard",
+            "https://site.api.espn.com/apis/site/v2/sports/soccer/tur.1/scoreboard?dates=$shortStart-$shortEnd&limit=100"
+        )
+        for (url in espnScoreboardUrls) {
+            try {
+                addAll(parseEspnScoreboard(getJson(url)))
+            } catch (t: Throwable) {
+                errors.add("ESPN maçlar: ${t.message}")
+            }
+        }
+
+        if (merged.size < 6) {
+            try {
+                addAll(
+                    parseEspnScoreboard(
+                        getJson("https://site.api.espn.com/apis/site/v2/sports/soccer/tur.1/scoreboard?dates=$wideStart-$wideEnd&limit=100")
+                    )
+                )
+            } catch (t: Throwable) {
+                errors.add("ESPN geniş maçlar: ${t.message}")
+            }
+        }
+
+        if (merged.isEmpty()) {
+            try {
+                addAll(fetchTheSportsDbMatches())
+            } catch (t: Throwable) {
+                errors.add("TSDB maçlar: ${t.message}")
+            }
+        }
+
+        if (merged.isEmpty()) {
+            try {
+                val season = computeSeasonQuery()
+                addAll(fetchTheSportsDbSeasonMatches(season))
+            } catch (t: Throwable) {
+                errors.add("TSDB sezon maçları: ${t.message}")
+            }
+        }
+
+        return merged.values.sortedWith(
+            compareBy<LeagueMatch>(
+                {
+                    when (it.state) {
+                        MatchState.LIVE -> 0
+                        MatchState.UPCOMING -> 1
+                        MatchState.FINISHED -> 2
+                    }
+                },
+                { if (it.state == MatchState.FINISHED) -it.dateMillis else it.dateMillis }
+            )
+        )
+    }
+
+    private fun parseEspnScoreboard(body: String): List<LeagueMatch> {
+        if (body.isBlank()) return emptyList()
         val events = JSONObject(body).optJSONArray("events") ?: return emptyList()
         val list = ArrayList<LeagueMatch>(events.length())
 
@@ -193,34 +355,43 @@ class SuperLigClient(private val httpClient: OkHttpClient) {
             if (home == null) home = competitors.optJSONObject(0)
             if (away == null) away = competitors.optJSONObject(1)
 
-            val statusObj = ev.optJSONObject("status")
+            val statusObj = ev.optJSONObject("status") ?: comp.optJSONObject("status")
             val statusType = statusObj?.optJSONObject("type")
-            val rawState = statusType?.optString("state").orEmpty()
-            val state = when (rawState) {
-                "in" -> MatchState.LIVE
-                "post" -> MatchState.FINISHED
+            val rawState = statusType?.optString("state").orEmpty().lowercase(Locale.US)
+            val completed = statusType?.optBoolean("completed", false) == true
+            val state = when {
+                rawState == "in" -> MatchState.LIVE
+                rawState == "post" || completed -> MatchState.FINISHED
                 else -> MatchState.UPCOMING
             }
             val displayClock = statusObj?.optString("displayClock").orEmpty()
             val shortDetail = statusType?.optString("shortDetail").orEmpty()
             val statusText = when (state) {
                 MatchState.LIVE -> if (displayClock.isNotBlank()) "CANLI $displayClock" else "CANLI"
-                MatchState.FINISHED -> shortDetail.ifBlank { "MS" }
+                MatchState.FINISHED -> if (shortDetail.equals("FT", true)) "MS" else shortDetail.ifBlank { "MS" }
                 MatchState.UPCOMING -> shortDetail.ifBlank { "Yaklaşan" }
             }
 
-            val dateMs = parseIsoDateMillis(ev.optString("date"))
+            val dateMs = parseIsoDateMillis(ev.optString("date").ifBlank { comp.optString("date") })
             val venue = comp.optJSONObject("venue")?.optString("fullName").orEmpty()
             val homeTeam = home?.optJSONObject("team")
             val awayTeam = away?.optJSONObject("team")
 
+            val homeName = homeTeam?.optString("displayName").orEmpty()
+                .ifBlank { homeTeam?.optString("shortDisplayName").orEmpty() }
+                .ifBlank { homeTeam?.optString("name").orEmpty() }
+            val awayName = awayTeam?.optString("displayName").orEmpty()
+                .ifBlank { awayTeam?.optString("shortDisplayName").orEmpty() }
+                .ifBlank { awayTeam?.optString("name").orEmpty() }
+            if (homeName.isBlank() || awayName.isBlank()) continue
+
             list.add(
                 LeagueMatch(
-                    id = ev.optString("id").ifBlank { "$i" },
-                    homeTeam = homeTeam?.optString("displayName").orEmpty().ifBlank { homeTeam?.optString("name").orEmpty() },
+                    id = ev.optString("id").ifBlank { "${homeName}_${awayName}_$dateMs" },
+                    homeTeam = homeName,
                     homeLogo = homeTeam?.optString("logo").orEmpty()
                         .ifBlank { homeTeam?.optJSONArray("logos")?.optJSONObject(0)?.optString("href").orEmpty() },
-                    awayTeam = awayTeam?.optString("displayName").orEmpty().ifBlank { awayTeam?.optString("name").orEmpty() },
+                    awayTeam = awayName,
                     awayLogo = awayTeam?.optString("logo").orEmpty()
                         .ifBlank { awayTeam?.optJSONArray("logos")?.optJSONObject(0)?.optString("href").orEmpty() },
                     homeScore = if (state == MatchState.UPCOMING) "" else home?.optString("score").orEmpty(),
@@ -232,72 +403,87 @@ class SuperLigClient(private val httpClient: OkHttpClient) {
                 )
             )
         }
-        return list.sortedWith(
-            compareBy<LeagueMatch>(
-                {
-                    when (it.state) {
-                        MatchState.LIVE -> 0
-                        MatchState.UPCOMING -> 1
-                        MatchState.FINISHED -> 2
-                    }
-                },
-                { if (it.state == MatchState.FINISHED) -it.dateMillis else it.dateMillis }
-            )
-        )
+        return list
     }
 
-    private fun fetchEspnTopScorers(): List<TopScorerRow> {
+    private fun fetchTopScorersWithFallbacks(errors: MutableList<String>): List<TopScorerRow> {
         val urls = listOf(
+            "https://site.web.api.espn.com/apis/site/v2/sports/soccer/tur.1/statistics",
             "https://site.api.espn.com/apis/site/v2/sports/soccer/tur.1/statistics",
+            "https://site.api.espn.com/apis/site/v2/sports/soccer/tur.1/leaders",
+            "https://site.web.api.espn.com/apis/site/v2/sports/soccer/tur.1/leaders",
             "https://site.api.espn.com/apis/v2/sports/soccer/tur.1/statistics"
         )
         for (url in urls) {
-            val result = runCatching {
-                val root = JSONObject(getJson(url))
-                val statsRoot = root.optJSONObject("stats") ?: root
-                val leadersArr = statsRoot.optJSONArray("leaders") ?: JSONArray()
-                val scorers = mutableListOf<TopScorerRow>()
-                for (i in 0 until leadersArr.length()) {
-                    val cat = leadersArr.optJSONObject(i) ?: continue
-                    val catName = cat.optString("name").lowercase(Locale.US)
-                    val displayName = cat.optString("displayName").lowercase(Locale.US)
-                    if (!catName.contains("goal") && !displayName.contains("goal") && !displayName.contains("scorer")) continue
-                    val list = cat.optJSONArray("leaders") ?: continue
-                    for (j in 0 until list.length()) {
-                        val item = list.optJSONObject(j) ?: continue
-                        val athlete = item.optJSONObject("athlete") ?: continue
-                        val team = item.optJSONObject("team")
-                        scorers.add(
-                            TopScorerRow(
-                                rank = j + 1,
-                                playerName = athlete.optString("displayName").ifBlank { athlete.optString("fullName") },
-                                teamName = team?.optString("displayName").orEmpty(),
-                                goals = item.optString("displayValue").ifBlank { item.optInt("value", 0).toString() },
-                                extraStat = cat.optString("shortDisplayName")
-                            )
-                        )
-                    }
-                    if (scorers.isNotEmpty()) break
-                }
-                scorers
-            }.getOrDefault(emptyList())
-            if (result.isNotEmpty()) return result
+            try {
+                val body = getJson(url)
+                if (body.isBlank()) continue
+                val root = JSONObject(body)
+                val scorers = extractScorersFromJson(root)
+                if (scorers.isNotEmpty()) return scorers
+            } catch (t: Throwable) {
+                errors.add("Gol krallığı: ${t.message}")
+            }
         }
         return emptyList()
     }
 
-    private fun fetchTheSportsDbStandings(): List<LeagueStandingRow> {
-        val season = computeSeasonQuery()
+    private fun extractScorersFromJson(root: JSONObject): List<TopScorerRow> {
+        val statsRoot = root.optJSONObject("stats") ?: root
+        val candidateArrays = listOfNotNull(
+            statsRoot.optJSONArray("leaders"),
+            root.optJSONArray("leaders"),
+            statsRoot.optJSONArray("categories"),
+            root.optJSONArray("categories"),
+            root.optJSONObject("leaders")?.optJSONArray("categories")
+        )
+        for (arr in candidateArrays) {
+            for (i in 0 until arr.length()) {
+                val cat = arr.optJSONObject(i) ?: continue
+                val catName = cat.optString("name").lowercase(Locale.US)
+                val displayName = cat.optString("displayName").lowercase(Locale.US)
+                if (!catName.contains("goal") && !displayName.contains("goal") &&
+                    !displayName.contains("scorer") && !catName.contains("score")
+                ) continue
+                val list = cat.optJSONArray("leaders") ?: continue
+                val scorers = mutableListOf<TopScorerRow>()
+                for (j in 0 until list.length()) {
+                    val item = list.optJSONObject(j) ?: continue
+                    val athlete = item.optJSONObject("athlete") ?: continue
+                    val team = item.optJSONObject("team")
+                    val playerName = athlete.optString("displayName")
+                        .ifBlank { athlete.optString("fullName") }
+                        .ifBlank { athlete.optString("shortName") }
+                    if (playerName.isBlank()) continue
+                    scorers.add(
+                        TopScorerRow(
+                            rank = j + 1,
+                            playerName = playerName,
+                            teamName = team?.optString("displayName").orEmpty(),
+                            goals = item.optString("displayValue").ifBlank { item.optInt("value", 0).toString() },
+                            extraStat = cat.optString("shortDisplayName")
+                        )
+                    )
+                }
+                if (scorers.isNotEmpty()) return scorers
+            }
+        }
+        return emptyList()
+    }
+
+    private fun fetchTheSportsDbStandings(season: String): List<LeagueStandingRow> {
         val body = getJson("https://www.thesportsdb.com/api/v1/json/3/lookuptable.php?l=4339&s=$season")
         val table = JSONObject(body).optJSONArray("table") ?: return emptyList()
         val rows = ArrayList<LeagueStandingRow>(table.length())
         for (i in 0 until table.length()) {
             val t = table.optJSONObject(i) ?: continue
+            val name = t.optString("strTeam")
+            if (name.isBlank()) continue
             rows.add(
                 LeagueStandingRow(
                     rank = t.optInt("intRank", i + 1),
-                    teamId = t.optString("idTeam"),
-                    teamName = t.optString("strTeam"),
+                    teamId = t.optString("idTeam").ifBlank { name },
+                    teamName = name,
                     logoUrl = t.optString("strBadge").ifBlank { t.optString("strTeamBadge") },
                     played = t.optInt("intPlayed", 0),
                     wins = t.optInt("intWin", 0),
@@ -320,37 +506,59 @@ class SuperLigClient(private val httpClient: OkHttpClient) {
             "https://www.thesportsdb.com/api/v1/json/3/eventspastleague.php?id=4339" to MatchState.FINISHED
         )
         for ((url, defaultState) in urls) {
-            runCatching {
-                val arr = JSONObject(getJson(url)).optJSONArray("events") ?: return@runCatching
-                for (i in 0 until arr.length()) {
-                    val ev = arr.optJSONObject(i) ?: continue
-                    val homeScore = ev.optString("intHomeScore").takeIf { it != "null" }.orEmpty()
-                    val awayScore = ev.optString("intAwayScore").takeIf { it != "null" }.orEmpty()
-                    val dateStr = ev.optString("dateEvent")
-                    val timeStr = ev.optString("strTime").take(5)
-                    val dateMs = runCatching {
-                        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply {
-                            timeZone = TimeZone.getTimeZone("UTC")
-                        }.parse("$dateStr ${timeStr.ifBlank { "12:00" }}")?.time ?: 0L
-                    }.getOrDefault(0L)
-                    results.add(
-                        LeagueMatch(
-                            id = ev.optString("idEvent").ifBlank { "$defaultState-$i" },
-                            homeTeam = ev.optString("strHomeTeam"),
-                            homeLogo = ev.optString("strHomeTeamBadge"),
-                            awayTeam = ev.optString("strAwayTeam"),
-                            awayLogo = ev.optString("strAwayTeamBadge"),
-                            homeScore = homeScore,
-                            awayScore = awayScore,
-                            statusText = if (defaultState == MatchState.FINISHED) "MS" else timeStr.ifBlank { "Yaklaşan" },
-                            venue = ev.optString("strVenue"),
-                            dateMillis = dateMs,
-                            state = defaultState,
-                            matchWeek = ev.optString("intRound")
-                        )
-                    )
-                }
+            val body = getJson(url)
+            val arr = JSONObject(body).optJSONArray("events") ?: continue
+            results.addAll(parseTheSportsDbEvents(arr, defaultState))
+        }
+        return results
+    }
+
+    private fun fetchTheSportsDbSeasonMatches(season: String): List<LeagueMatch> {
+        val body = getJson("https://www.thesportsdb.com/api/v1/json/3/eventsseason.php?id=4339&s=$season")
+        val arr = JSONObject(body).optJSONArray("events") ?: return emptyList()
+        val now = System.currentTimeMillis()
+        val windowMs = 25L * 24L * 60L * 60L * 1000L
+        val all = parseTheSportsDbEvents(arr, MatchState.UPCOMING)
+        return all.filter { it.dateMillis in (now - windowMs)..(now + windowMs) }
+            .ifEmpty { all.takeLast(30) }
+    }
+
+    private fun parseTheSportsDbEvents(arr: JSONArray, fallbackState: MatchState): List<LeagueMatch> {
+        val results = mutableListOf<LeagueMatch>()
+        for (i in 0 until arr.length()) {
+            val ev = arr.optJSONObject(i) ?: continue
+            val home = ev.optString("strHomeTeam")
+            val away = ev.optString("strAwayTeam")
+            if (home.isBlank() || away.isBlank()) continue
+            val homeScore = ev.optString("intHomeScore").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+            val awayScore = ev.optString("intAwayScore").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+            val dateStr = ev.optString("dateEvent")
+            val timeStr = ev.optString("strTime").take(5)
+            val dateMs = runCatching {
+                SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }.parse("$dateStr ${timeStr.ifBlank { "12:00" }}")?.time ?: 0L
+            }.getOrDefault(0L)
+            val state = when {
+                homeScore.isNotEmpty() && awayScore.isNotEmpty() -> MatchState.FINISHED
+                else -> fallbackState
             }
+            results.add(
+                LeagueMatch(
+                    id = ev.optString("idEvent").ifBlank { "$state-$i-$home" },
+                    homeTeam = home,
+                    homeLogo = ev.optString("strHomeTeamBadge"),
+                    awayTeam = away,
+                    awayLogo = ev.optString("strAwayTeamBadge"),
+                    homeScore = homeScore,
+                    awayScore = awayScore,
+                    statusText = if (state == MatchState.FINISHED) "MS" else timeStr.ifBlank { "Yaklaşan" },
+                    venue = ev.optString("strVenue"),
+                    dateMillis = dateMs,
+                    state = state,
+                    matchWeek = ev.optString("intRound")
+                )
+            )
         }
         return results
     }
@@ -376,7 +584,7 @@ class SuperLigClient(private val httpClient: OkHttpClient) {
 
     private fun parseIsoDateMillis(raw: String): Long {
         if (raw.isBlank()) return 0L
-        val patterns = listOf("yyyy-MM-dd'T'HH:mm'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'")
+        val patterns = listOf("yyyy-MM-dd'T'HH:mm'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ssXXX")
         for (p in patterns) {
             val parsed = runCatching {
                 SimpleDateFormat(p, Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(raw)?.time

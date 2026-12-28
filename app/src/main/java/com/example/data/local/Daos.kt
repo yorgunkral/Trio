@@ -157,6 +157,19 @@ interface StreamDao {
     )
     suspend fun searchByName(playlistId: Long, query: String, limit: Int = 25): List<StreamItemEntity>
 
+    @Query(
+        """
+        SELECT * FROM streams
+        WHERE playlistId = :playlistId
+          AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(name),' ',''),'-',''),':',''),'.',''),'_',''),'|','') LIKE '%' || :compactQuery || '%'
+        ORDER BY
+          CASE streamType WHEN 'LIVE' THEN 0 WHEN 'VOD' THEN 1 ELSE 2 END ASC,
+          LENGTH(name) ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchNormalized(playlistId: Long, compactQuery: String, limit: Int = 80): List<StreamItemEntity>
+
     @Query("SELECT remoteId FROM streams WHERE playlistId = :playlistId AND streamType = :streamType AND isFavorite = 1")
     suspend fun getFavoriteRemoteIds(playlistId: Long, streamType: StreamType): List<String>
 

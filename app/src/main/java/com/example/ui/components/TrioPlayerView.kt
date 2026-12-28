@@ -32,14 +32,17 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -105,6 +108,10 @@ fun TrioPlayerSurface(
     onPreviousChannel: (() -> Unit)? = null,
     onNextChannel: (() -> Unit)? = null,
     onOpenChannelsDrawer: (() -> Unit)? = null,
+    onVoiceCommandClick: (() -> Unit)? = null,
+    isRecording: Boolean = false,
+    recordingBytes: Long = 0L,
+    onToggleRecord: (() -> Unit)? = null,
     onBackClick: (() -> Unit)? = null,
     drawerOpen: Boolean = false,
     seekStepSeconds: Int = 15,
@@ -346,6 +353,23 @@ fun TrioPlayerSurface(
                             .weight(1f)
                             .padding(start = 4.dp)
                     )
+                    if (onVoiceCommandClick != null) {
+                        IconButton(
+                            onClick = {
+                                controlsVisible = false
+                                onVoiceCommandClick()
+                            },
+                            modifier = Modifier
+                                .tvFocusHighlight(CircleShape)
+                                .testTag("player_voice_command_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Sesli komut",
+                                tint = accent.primary
+                            )
+                        }
+                    }
                     IconButton(onClick = {
                         controlsResetTick++
                         onOpenTracksSheet()
@@ -577,6 +601,49 @@ fun TrioPlayerSurface(
                                     )
                                 }
                             }
+
+                            if (telemetry.isLive && onToggleRecord != null) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isRecording) LiveRedBg.copy(alpha = 0.92f) else ObsidianSurface.copy(alpha = 0.82f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isRecording) LiveRed else ObsidianBorder,
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .tvFocusHighlight(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            controlsResetTick++
+                                            onToggleRecord()
+                                        }
+                                        .padding(horizontal = 12.dp)
+                                        .testTag("player_record_button"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
+                                        contentDescription = if (isRecording) "Kaydı durdur" else "Kaydet",
+                                        tint = if (isRecording) LiveRed else TextPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isRecording) {
+                                            if (recordingBytes > 0L) "Durdur · ${formatShortBytes(recordingBytes)}" else "Durdur"
+                                        } else {
+                                            "Kaydet"
+                                        },
+                                        color = if (isRecording) LiveRed else TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
 
                         IconButton(
@@ -643,4 +710,10 @@ fun formatDuration(ms: Long): String {
     } else {
         String.format(Locale.US, "%02d:%02d", m, s)
     }
+}
+
+private fun formatShortBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))
+    bytes >= 1024L -> "${bytes / 1024L} KB"
+    else -> "$bytes B"
 }
