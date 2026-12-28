@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.local.PreferencesManager
 import com.example.data.local.TrioDatabase
 import com.example.data.repository.IptvRepository
+import com.example.player.StreamMediaManager
 import com.example.player.TrioPlayerEngine
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
@@ -39,6 +40,11 @@ class AppContainer(context: Context) {
 
     // Single unified player engine shared across Live, VOD, Series, Mini-Player, Fullscreen & PiP
     val playerEngine: TrioPlayerEngine = TrioPlayerEngine(
+        context = appContext,
+        okHttpClient = okHttpClient
+    )
+
+    val streamMediaManager: StreamMediaManager = StreamMediaManager(
         context = appContext,
         okHttpClient = okHttpClient
     )

@@ -38,6 +38,18 @@ enum class ContentViewMode {
     GRID_3
 }
 
+enum class SortMode(val shortLabel: String) {
+    DEFAULT("↕"),
+    AZ("AZ"),
+    ZA("ZA");
+
+    fun next(): SortMode = when (this) {
+        DEFAULT -> AZ
+        AZ -> ZA
+        ZA -> DEFAULT
+    }
+}
+
 data class UserPreferences(
     val language: AppLanguage = AppLanguage.TR,
     val aspectRatio: AspectRatioMode = AspectRatioMode.FIT,
@@ -47,9 +59,10 @@ data class UserPreferences(
     val liveViewMode: ContentViewMode = ContentViewMode.LIST,
     val vodViewMode: ContentViewMode = ContentViewMode.GRID_3,
     val seriesViewMode: ContentViewMode = ContentViewMode.GRID_3,
-    val liveSortAlpha: Boolean = false,
-    val vodSortAlpha: Boolean = true,
-    val seriesSortAlpha: Boolean = true,
+    val categoriesCompact: Boolean = false,
+    val liveSortMode: SortMode = SortMode.DEFAULT,
+    val vodSortMode: SortMode = SortMode.AZ,
+    val seriesSortMode: SortMode = SortMode.AZ,
     val categoryConfigsJson: String = ""
 )
 
@@ -63,9 +76,13 @@ class PreferencesManager(private val context: Context) {
         val LIVE_VIEW_MODE = stringPreferencesKey("live_view_mode")
         val VOD_VIEW_MODE = stringPreferencesKey("vod_view_mode")
         val SERIES_VIEW_MODE = stringPreferencesKey("series_view_mode")
+        val CATEGORIES_COMPACT = booleanPreferencesKey("categories_compact")
         val LIVE_SORT_ALPHA = booleanPreferencesKey("live_sort_alpha")
         val VOD_SORT_ALPHA = booleanPreferencesKey("vod_sort_alpha")
         val SERIES_SORT_ALPHA = booleanPreferencesKey("series_sort_alpha")
+        val LIVE_SORT_MODE = stringPreferencesKey("live_sort_mode")
+        val VOD_SORT_MODE = stringPreferencesKey("vod_sort_mode")
+        val SERIES_SORT_MODE = stringPreferencesKey("series_sort_mode")
         val CATEGORY_CONFIGS_JSON = stringPreferencesKey("category_configs_json")
     }
 
@@ -91,9 +108,16 @@ class PreferencesManager(private val context: Context) {
             seriesViewMode = prefs[Keys.SERIES_VIEW_MODE]
                 ?.let { runCatching { ContentViewMode.valueOf(it) }.getOrNull() }
                 ?: ContentViewMode.GRID_3,
-            liveSortAlpha = prefs[Keys.LIVE_SORT_ALPHA] ?: false,
-            vodSortAlpha = prefs[Keys.VOD_SORT_ALPHA] ?: true,
-            seriesSortAlpha = prefs[Keys.SERIES_SORT_ALPHA] ?: true,
+            categoriesCompact = prefs[Keys.CATEGORIES_COMPACT] ?: false,
+            liveSortMode = prefs[Keys.LIVE_SORT_MODE]
+                ?.let { runCatching { SortMode.valueOf(it) }.getOrNull() }
+                ?: if (prefs[Keys.LIVE_SORT_ALPHA] == true) SortMode.AZ else SortMode.DEFAULT,
+            vodSortMode = prefs[Keys.VOD_SORT_MODE]
+                ?.let { runCatching { SortMode.valueOf(it) }.getOrNull() }
+                ?: if (prefs[Keys.VOD_SORT_ALPHA] == false) SortMode.DEFAULT else SortMode.AZ,
+            seriesSortMode = prefs[Keys.SERIES_SORT_MODE]
+                ?.let { runCatching { SortMode.valueOf(it) }.getOrNull() }
+                ?: if (prefs[Keys.SERIES_SORT_ALPHA] == false) SortMode.DEFAULT else SortMode.AZ,
             categoryConfigsJson = prefs[Keys.CATEGORY_CONFIGS_JSON].orEmpty()
         )
     }
@@ -127,13 +151,17 @@ class PreferencesManager(private val context: Context) {
         context.dataStore.edit { it[key] = mode.name }
     }
 
-    suspend fun setSortAlpha(type: StreamType, sortAlpha: Boolean) {
+    suspend fun setCategoriesCompact(compact: Boolean) {
+        context.dataStore.edit { it[Keys.CATEGORIES_COMPACT] = compact }
+    }
+
+    suspend fun setSortMode(type: StreamType, mode: SortMode) {
         val key = when (type) {
-            StreamType.LIVE -> Keys.LIVE_SORT_ALPHA
-            StreamType.VOD -> Keys.VOD_SORT_ALPHA
-            StreamType.SERIES -> Keys.SERIES_SORT_ALPHA
+            StreamType.LIVE -> Keys.LIVE_SORT_MODE
+            StreamType.VOD -> Keys.VOD_SORT_MODE
+            StreamType.SERIES -> Keys.SERIES_SORT_MODE
         }
-        context.dataStore.edit { it[key] = sortAlpha }
+        context.dataStore.edit { it[key] = mode.name }
     }
 
     suspend fun updateCategoryConfig(

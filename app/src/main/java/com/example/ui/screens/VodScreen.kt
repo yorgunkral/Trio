@@ -23,16 +23,18 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed as lazyListItemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,7 +61,9 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.CategoryCount
 import com.example.data.local.ContentViewMode
+import com.example.data.local.SortMode
 import com.example.data.local.StreamItemEntity
+import com.example.player.MediaDownloadState
 import com.example.ui.components.CategoryPickerSheet
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -67,6 +71,7 @@ import com.example.ui.theme.LocalTrioAccent
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianInput
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
@@ -80,15 +85,17 @@ fun VodScreen(
     displayNames: Map<String, String> = emptyMap(),
     selectedCategory: String,
     favoritesOnly: Boolean,
-    sortAlpha: Boolean,
+    sortMode: SortMode,
     viewMode: ContentViewMode,
     searchQuery: String,
+    downloadStates: Map<String, MediaDownloadState> = emptyMap(),
     onCategorySelected: (String) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
-    onToggleSortAlpha: () -> Unit,
+    onCycleSortMode: () -> Unit,
     onToggleViewMode: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onMovieClick: (StreamItemEntity) -> Unit,
+    onDownloadMovie: (StreamItemEntity) -> Unit = {},
     onToggleFavorite: (StreamItemEntity) -> Unit,
     onAddPlaylistClick: () -> Unit,
     onLoadMore: () -> Unit = {},
@@ -159,18 +166,13 @@ fun VodScreen(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (sortAlpha) accent.activeCardBg else ObsidianSurface)
-                    .border(1.dp, if (sortAlpha) accent.primary else ObsidianBorder, RoundedCornerShape(12.dp))
-                    .clickable(onClick = onToggleSortAlpha)
-                    .testTag("vod_sort_alpha_toggle"),
+                    .background(if (sortMode != SortMode.DEFAULT) accent.activeCardBg else ObsidianSurface)
+                    .border(1.dp, if (sortMode != SortMode.DEFAULT) accent.primary else ObsidianBorder, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onCycleSortMode)
+                    .testTag("vod_sort_mode_toggle"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.SortByAlpha,
-                    contentDescription = "A-Z",
-                    tint = if (sortAlpha) accent.primary else TextPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
+                SortModeButtonContent(mode = sortMode)
             }
 
             Box(
@@ -263,7 +265,9 @@ fun VodScreen(
                     PosterListRow(
                         item = movie,
                         subtitle = displayNames[movie.groupName] ?: movie.groupName,
+                        downloadState = downloadStates["vod_${movie.id}"],
                         onClick = { onMovieClick(movie) },
+                        onDownloadClick = { onDownloadMovie(movie) },
                         onToggleFavorite = { onToggleFavorite(movie) }
                     )
                 }
@@ -284,7 +288,9 @@ fun VodScreen(
                     }
                     PosterItemCard(
                         item = movie,
+                        downloadState = downloadStates["vod_${movie.id}"],
                         onClick = { onMovieClick(movie) },
+                        onDownloadClick = { onDownloadMovie(movie) },
                         onToggleFavorite = { onToggleFavorite(movie) }
                     )
                 }
@@ -312,7 +318,9 @@ fun PosterListRow(
     item: StreamItemEntity,
     subtitle: String,
     badgeText: String = "",
+    downloadState: MediaDownloadState? = null,
     onClick: () -> Unit,
+    onDownloadClick: (() -> Unit)? = null,
     onToggleFavorite: () -> Unit
 ) {
     val accent = LocalTrioAccent.current
@@ -385,6 +393,13 @@ fun PosterListRow(
                 )
             }
         }
+        if (onDownloadClick != null) {
+            DownloadIconButton(
+                state = downloadState,
+                onClick = onDownloadClick,
+                testTag = "vod_download_row_${item.id}"
+            )
+        }
         IconButton(onClick = onToggleFavorite) {
             Icon(
                 imageVector = if (item.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
@@ -397,10 +412,52 @@ fun PosterListRow(
 }
 
 @Composable
+fun DownloadIconButton(
+    state: MediaDownloadState?,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalTrioAccent.current
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.testTag(testTag)
+    ) {
+        when (state) {
+            is MediaDownloadState.Downloading -> {
+                CircularProgressIndicator(
+                    color = accent.primary,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            is MediaDownloadState.Completed -> {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "İndirildi",
+                    tint = SuccessGreen,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            else -> {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = "İndir",
+                    tint = accent.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun PosterItemCard(
     item: StreamItemEntity,
     badgeText: String = "",
+    downloadState: MediaDownloadState? = null,
     onClick: () -> Unit,
+    onDownloadClick: (() -> Unit)? = null,
     onToggleFavorite: () -> Unit
 ) {
     val accent = LocalTrioAccent.current
@@ -466,6 +523,41 @@ fun PosterItemCard(
                         .background(Color.Black.copy(alpha = 0.8f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
+            }
+
+            if (onDownloadClick != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .border(1.dp, ObsidianBorder, RoundedCornerShape(8.dp))
+                        .clickable(onClick = onDownloadClick)
+                        .testTag("vod_download_grid_${item.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (downloadState) {
+                        is MediaDownloadState.Downloading -> CircularProgressIndicator(
+                            color = accent.primary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        is MediaDownloadState.Completed -> Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "İndirildi",
+                            tint = SuccessGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "İndir",
+                            tint = accent.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
 
             Box(

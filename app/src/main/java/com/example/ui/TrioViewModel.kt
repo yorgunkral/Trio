@@ -15,6 +15,7 @@ import com.example.data.local.ManagedCategory
 import com.example.data.local.PanelDetails
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.SeriesEpisode
+import com.example.data.local.SortMode
 import com.example.data.local.StreamItemEntity
 import com.example.data.local.StreamType
 import com.example.data.local.SyncProgress
@@ -22,7 +23,10 @@ import com.example.data.local.UserPreferences
 import com.example.data.remote.GroupedSeriesCard
 import com.example.data.remote.SeriesGrouper
 import com.example.data.repository.IptvRepository
+import com.example.player.MediaDownloadState
 import com.example.player.PlayerTelemetry
+import com.example.player.RecordingState
+import com.example.player.StreamMediaManager
 import com.example.player.TrackOption
 import com.example.player.TrioPlayerEngine
 import com.example.ui.screens.CategoryMoveDirection
@@ -52,7 +56,8 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class TrioViewModel(
     private val repository: IptvRepository,
-    val playerEngine: TrioPlayerEngine
+    val playerEngine: TrioPlayerEngine,
+    val mediaManager: StreamMediaManager
 ) : ViewModel() {
 
     val preferences: StateFlow<UserPreferences> = repository.preferencesFlow
@@ -62,6 +67,8 @@ class TrioViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val telemetry: StateFlow<PlayerTelemetry> = playerEngine.telemetry
+    val recordingState: StateFlow<RecordingState> = mediaManager.recordingState
+    val downloadStates: StateFlow<Map<String, MediaDownloadState>> = mediaManager.downloadStates
 
     val activePlaylistId: StateFlow<Long> = combine(preferences, playlists) { p, list ->
         if (list.any { it.id == p.activePlaylistId }) p.activePlaylistId
@@ -177,22 +184,26 @@ class TrioViewModel(
     val selectedLiveCategory: StateFlow<String> = liveCategory.asStateFlow()
     val isLiveFavoritesOnly: StateFlow<Boolean> = liveFavoritesOnly.asStateFlow()
     val liveSearchQuery: StateFlow<String> = liveSearch.asStateFlow()
-    val isLiveSortAlpha: StateFlow<Boolean> = preferences
-        .map { it.liveSortAlpha }
+    val liveSortMode: StateFlow<SortMode> = preferences
+        .map { it.liveSortMode }
         .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SortMode.DEFAULT)
     val liveViewMode: StateFlow<ContentViewMode> = preferences
         .map { it.liveViewMode }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ContentViewMode.LIST)
+    val categoriesCompact: StateFlow<Boolean> = preferences
+        .map { it.categoriesCompact }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val selectedVodCategory: StateFlow<String> = vodCategory.asStateFlow()
     val isVodFavoritesOnly: StateFlow<Boolean> = vodFavoritesOnly.asStateFlow()
     val vodSearchQuery: StateFlow<String> = vodSearch.asStateFlow()
-    val isVodSortAlpha: StateFlow<Boolean> = preferences
-        .map { it.vodSortAlpha }
+    val vodSortMode: StateFlow<SortMode> = preferences
+        .map { it.vodSortMode }
         .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SortMode.AZ)
     val vodViewMode: StateFlow<ContentViewMode> = preferences
         .map { it.vodViewMode }
         .distinctUntilChanged()
@@ -201,10 +212,10 @@ class TrioViewModel(
     val selectedSeriesCategory: StateFlow<String> = seriesCategory.asStateFlow()
     val isSeriesFavoritesOnly: StateFlow<Boolean> = seriesFavoritesOnly.asStateFlow()
     val seriesSearchQuery: StateFlow<String> = seriesSearch.asStateFlow()
-    val isSeriesSortAlpha: StateFlow<Boolean> = preferences
-        .map { it.seriesSortAlpha }
+    val seriesSortMode: StateFlow<SortMode> = preferences
+        .map { it.seriesSortMode }
         .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SortMode.AZ)
     val seriesViewMode: StateFlow<ContentViewMode> = preferences
         .map { it.seriesViewMode }
         .distinctUntilChanged()
@@ -217,13 +228,13 @@ class TrioViewModel(
             liveFavoritesOnly,
             liveSearch.debounce(160L),
             liveLimit
-        ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, false) },
-        combine(isLiveSortAlpha, liveCategoryConfig) { sortAlpha, cfg -> sortAlpha to cfg.hidden }
-    ) { params, (sortAlpha, hidden) -> Triple(params.copy(sortAlpha = sortAlpha), hidden, sortAlpha) }
+        ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, SortMode.DEFAULT) },
+        combine(liveSortMode, liveCategoryConfig) { sortMode, cfg -> sortMode to cfg.hidden }
+    ) { params, (sortMode, hidden) -> Triple(params.copy(sortMode = sortMode), hidden, sortMode) }
         .distinctUntilChanged()
-        .flatMapLatest { (f, hidden, sortAlpha) ->
+        .flatMapLatest { (f, hidden, sortMode) ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.LIVE, f.category, f.favoritesOnly, f.query, f.limit, sortAlpha)
+            else repository.observeStreams(f.playlistId, StreamType.LIVE, f.category, f.favoritesOnly, f.query, f.limit, sortMode)
                 .map { list -> if (hidden.isEmpty()) list else list.filter { it.groupName !in hidden } }
         }
         .flowOn(Dispatchers.IO)
@@ -236,13 +247,13 @@ class TrioViewModel(
             vodFavoritesOnly,
             vodSearch.debounce(160L),
             vodLimit
-        ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, true) },
-        combine(isVodSortAlpha, vodCategoryConfig) { sortAlpha, cfg -> sortAlpha to cfg.hidden }
-    ) { params, (sortAlpha, hidden) -> Triple(params.copy(sortAlpha = sortAlpha), hidden, sortAlpha) }
+        ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, SortMode.AZ) },
+        combine(vodSortMode, vodCategoryConfig) { sortMode, cfg -> sortMode to cfg.hidden }
+    ) { params, (sortMode, hidden) -> Triple(params.copy(sortMode = sortMode), hidden, sortMode) }
         .distinctUntilChanged()
-        .flatMapLatest { (f, hidden, sortAlpha) ->
+        .flatMapLatest { (f, hidden, sortMode) ->
             if (f.playlistId <= 0L) flowOf(emptyList())
-            else repository.observeStreams(f.playlistId, StreamType.VOD, f.category, f.favoritesOnly, f.query, f.limit, sortAlpha)
+            else repository.observeStreams(f.playlistId, StreamType.VOD, f.category, f.favoritesOnly, f.query, f.limit, sortMode)
                 .map { list -> if (hidden.isEmpty()) list else list.filter { it.groupName !in hidden } }
         }
         .flowOn(Dispatchers.IO)
@@ -255,16 +266,16 @@ class TrioViewModel(
             seriesFavoritesOnly,
             seriesSearch.debounce(160L),
             seriesRawLimit
-        ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, true) },
-        combine(isSeriesSortAlpha, seriesCategoryConfig) { sortAlpha, cfg -> sortAlpha to cfg.hidden }
-    ) { params, (sortAlpha, hidden) -> Triple(params.copy(sortAlpha = sortAlpha), hidden, sortAlpha) }
+        ) { pid, cat, fav, q, lim -> FilterParams(pid, cat, fav, q.trim(), lim, SortMode.AZ) },
+        combine(seriesSortMode, seriesCategoryConfig) { sortMode, cfg -> sortMode to cfg.hidden }
+    ) { params, (sortMode, hidden) -> Triple(params.copy(sortMode = sortMode), hidden, sortMode) }
         .distinctUntilChanged()
-        .flatMapLatest { (f, hidden, sortAlpha) ->
+        .flatMapLatest { (f, hidden, sortMode) ->
             if (f.playlistId <= 0L) flowOf(emptyList())
             else repository.observeSeriesRaw(f.playlistId, f.category, f.favoritesOnly, f.query, f.limit)
                 .map { rawItems ->
                     val visible = if (hidden.isEmpty()) rawItems else rawItems.filter { it.groupName !in hidden }
-                    SeriesGrouper.groupSeries(visible, sortAlpha)
+                    SeriesGrouper.groupSeries(visible, sortMode)
                 }
         }
         .flowOn(Dispatchers.IO)
@@ -348,6 +359,11 @@ class TrioViewModel(
             runCatching { repository.cleanupIncompletePlaylists() }
             runCatching { repository.reclassifyExistingM3uPlaylists() }
         }
+        viewModelScope.launch {
+            mediaManager.events.collect { msg ->
+                _snackbarEvents.emit(msg)
+            }
+        }
         refreshCacheSize()
     }
 
@@ -373,22 +389,78 @@ class TrioViewModel(
         }
     }
 
-    fun toggleLiveSortAlpha() {
-        val next = !isLiveSortAlpha.value
+    fun cycleLiveSortMode() {
+        val next = liveSortMode.value.next()
         liveLimit.value = PAGE_SIZE
-        viewModelScope.launch { repository.setSortAlpha(StreamType.LIVE, next) }
+        viewModelScope.launch { repository.setSortMode(StreamType.LIVE, next) }
     }
 
-    fun toggleVodSortAlpha() {
-        val next = !isVodSortAlpha.value
+    fun cycleVodSortMode() {
+        val next = vodSortMode.value.next()
         vodLimit.value = PAGE_SIZE
-        viewModelScope.launch { repository.setSortAlpha(StreamType.VOD, next) }
+        viewModelScope.launch { repository.setSortMode(StreamType.VOD, next) }
     }
 
-    fun toggleSeriesSortAlpha() {
-        val next = !isSeriesSortAlpha.value
+    fun cycleSeriesSortMode() {
+        val next = seriesSortMode.value.next()
         seriesDisplayLimit.value = PAGE_SIZE
-        viewModelScope.launch { repository.setSortAlpha(StreamType.SERIES, next) }
+        viewModelScope.launch { repository.setSortMode(StreamType.SERIES, next) }
+    }
+
+    fun toggleCategoriesCompact() {
+        val next = !categoriesCompact.value
+        viewModelScope.launch { repository.setCategoriesCompact(next) }
+    }
+
+    fun toggleRecordCurrentStream() {
+        val cur = telemetry.value
+        mediaManager.toggleRecording(
+            title = cur.title,
+            rawUrl = cur.url,
+            userAgent = playerEngine.activeUserAgent,
+            referrer = playerEngine.activeReferrer
+        )
+    }
+
+    fun toggleDownloadVod(movie: StreamItemEntity) {
+        val key = "vod_${movie.id}"
+        if (!movie.streamUrl.startsWith("stalker://")) {
+            mediaManager.toggleDownload(
+                key = key,
+                title = movie.name,
+                rawUrl = movie.streamUrl,
+                containerExt = movie.containerExt,
+                userAgent = movie.userAgent,
+                referrer = movie.referrer
+            )
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val resolved = repository.resolvePlayableUrl(movie)
+                mediaManager.toggleDownload(
+                    key = key,
+                    title = movie.name,
+                    rawUrl = resolved,
+                    containerExt = movie.containerExt,
+                    userAgent = movie.userAgent,
+                    referrer = movie.referrer
+                )
+            } catch (t: Throwable) {
+                _snackbarEvents.emit(t.message ?: "İndirme başlatılamadı")
+            }
+        }
+    }
+
+    fun toggleDownloadEpisode(series: StreamItemEntity, episode: SeriesEpisode) {
+        val key = "ep_${series.id}_${episode.id}"
+        val title = "${series.name}_S${episode.seasonNumber}E${episode.episodeNumber}"
+        mediaManager.toggleDownload(
+            key = key,
+            title = title,
+            rawUrl = episode.streamUrl,
+            containerExt = episode.containerExt
+        )
     }
 
     fun toggleViewMode(type: StreamType) {
@@ -401,11 +473,11 @@ class TrioViewModel(
         viewModelScope.launch { repository.setViewMode(type, next) }
     }
 
-    fun toggleContentSortAlpha(type: StreamType) {
+    fun cycleContentSortMode(type: StreamType) {
         when (type) {
-            StreamType.LIVE -> toggleLiveSortAlpha()
-            StreamType.VOD -> toggleVodSortAlpha()
-            StreamType.SERIES -> toggleSeriesSortAlpha()
+            StreamType.LIVE -> cycleLiveSortMode()
+            StreamType.VOD -> cycleVodSortMode()
+            StreamType.SERIES -> cycleSeriesSortMode()
         }
     }
 
@@ -910,16 +982,17 @@ class TrioViewModel(
         val favoritesOnly: Boolean,
         val query: String,
         val limit: Int,
-        val sortAlpha: Boolean
+        val sortMode: SortMode
     )
 
     class Factory(
         private val repository: IptvRepository,
-        private val playerEngine: TrioPlayerEngine
+        private val playerEngine: TrioPlayerEngine,
+        private val mediaManager: StreamMediaManager
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return TrioViewModel(repository, playerEngine) as T
+            return TrioViewModel(repository, playerEngine, mediaManager) as T
         }
     }
 

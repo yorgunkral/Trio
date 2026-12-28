@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import com.example.data.local.SeriesEpisode
+import com.example.data.local.SortMode
 import com.example.data.local.StreamItemEntity
 
 data class ParsedEpisodeInfo(
@@ -107,7 +108,7 @@ object SeriesGrouper {
      * Groups flat M3U episode rows into clean series cards with ordered seasons & episodes.
      * Xtream series items (empty streamUrl) pass through as their own series cards unchanged.
      */
-    fun groupSeries(items: List<StreamItemEntity>, sortAlphabetically: Boolean = true): List<GroupedSeriesCard> {
+    fun groupSeries(items: List<StreamItemEntity>, sortMode: SortMode = SortMode.AZ): List<GroupedSeriesCard> {
         if (items.isEmpty()) return emptyList()
 
         val cards = LinkedHashMap<String, MutableList<Pair<StreamItemEntity, ParsedEpisodeInfo>>>()
@@ -166,10 +167,10 @@ object SeriesGrouper {
         }
 
         val combined = xtreamCards + m3uCards
-        return if (sortAlphabetically) {
-            combined.sortedBy { it.seriesTitle.lowercase() }
-        } else {
-            combined
+        return when (sortMode) {
+            SortMode.AZ -> combined.sortedBy { it.seriesTitle.lowercase() }
+            SortMode.ZA -> combined.sortedByDescending { it.seriesTitle.lowercase() }
+            SortMode.DEFAULT -> combined.sortedBy { it.representative.orderIndex }
         }
     }
 }

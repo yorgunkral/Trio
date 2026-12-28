@@ -76,9 +76,9 @@ fun CategoryHideScreen(
     liveCategorySortAlpha: Boolean,
     vodCategorySortAlpha: Boolean,
     seriesCategorySortAlpha: Boolean,
-    liveContentSortAlpha: Boolean,
-    vodContentSortAlpha: Boolean,
-    seriesContentSortAlpha: Boolean,
+    liveContentSortMode: com.example.data.local.SortMode,
+    vodContentSortMode: com.example.data.local.SortMode,
+    seriesContentSortMode: com.example.data.local.SortMode,
     onSetCategoryHidden: (StreamType, String, Boolean) -> Unit,
     onSetAllHidden: (StreamType, Boolean) -> Unit,
     onRenameCategory: (StreamType, String, String) -> Unit,
@@ -86,7 +86,7 @@ fun CategoryHideScreen(
     onDeleteCustomCategory: (StreamType, String) -> Unit,
     onMoveCategory: (StreamType, String, CategoryMoveDirection) -> Unit,
     onToggleCategoryOrderAlpha: (StreamType) -> Unit,
-    onToggleContentOrderAlpha: (StreamType) -> Unit,
+    onCycleContentOrderMode: (StreamType) -> Unit,
     onAddPlaylistClick: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -112,10 +112,10 @@ fun CategoryHideScreen(
         StreamType.VOD -> vodCategorySortAlpha
         StreamType.SERIES -> seriesCategorySortAlpha
     }
-    val contentSortAlpha = when (selectedType) {
-        StreamType.LIVE -> liveContentSortAlpha
-        StreamType.VOD -> vodContentSortAlpha
-        StreamType.SERIES -> seriesContentSortAlpha
+    val contentSortMode = when (selectedType) {
+        StreamType.LIVE -> liveContentSortMode
+        StreamType.VOD -> vodContentSortMode
+        StreamType.SERIES -> seriesContentSortMode
     }
     val headerTitle = when (selectedType) {
         StreamType.LIVE -> strings.liveCategoriesScreenTitle
@@ -270,9 +270,13 @@ fun CategoryHideScreen(
             )
             SortModeButton(
                 title = strings.contentOrder,
-                valueLabel = if (contentSortAlpha) strings.orderAlpha else strings.orderCustom,
-                active = contentSortAlpha,
-                onClick = { onToggleContentOrderAlpha(selectedType) },
+                valueLabel = when (contentSortMode) {
+                    com.example.data.local.SortMode.DEFAULT -> strings.orderCustom
+                    com.example.data.local.SortMode.AZ -> "A–Z"
+                    com.example.data.local.SortMode.ZA -> "Z–A"
+                },
+                active = contentSortMode != com.example.data.local.SortMode.DEFAULT,
+                onClick = { onCycleContentOrderMode(selectedType) },
                 testTag = "hide_content_order_btn",
                 modifier = Modifier.weight(1f)
             )

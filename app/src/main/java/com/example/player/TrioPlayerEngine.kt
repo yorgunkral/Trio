@@ -128,6 +128,8 @@ class TrioPlayerEngine(
 
     private var currentUserAgent: String = DEFAULT_UA
     private var currentReferrer: String = ""
+    val activeUserAgent: String get() = currentUserAgent
+    val activeReferrer: String get() = currentReferrer
     private var triedFallbackUrl: Boolean = false
     private var retryCount: Int = 0
 

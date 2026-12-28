@@ -31,9 +31,9 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +62,7 @@ import com.example.data.local.AspectRatioMode
 import com.example.data.local.CategoryCount
 import com.example.data.local.ContentViewMode
 import com.example.data.local.EpgProgramEntity
+import com.example.data.local.SortMode
 import com.example.data.local.StreamItemEntity
 import com.example.player.PlayerTelemetry
 import com.example.player.TrioPlayerEngine
@@ -71,6 +72,8 @@ import com.example.ui.components.EqualizerBars
 import com.example.ui.components.TrioPlayerSurface
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LiveRed
+import com.example.ui.theme.LiveRedBg
 import com.example.ui.theme.LocalTrioAccent
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianElevated
@@ -95,18 +98,20 @@ fun LiveScreen(
     displayNames: Map<String, String> = emptyMap(),
     selectedCategory: String,
     favoritesOnly: Boolean,
-    sortAlpha: Boolean,
+    sortMode: SortMode,
     viewMode: ContentViewMode,
     searchQuery: String,
+    isRecording: Boolean = false,
     epgNowMap: Map<String, EpgProgramEntity>,
     onCategorySelected: (String) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
-    onToggleSortAlpha: () -> Unit,
+    onCycleSortMode: () -> Unit,
     onToggleViewMode: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onChannelClick: (StreamItemEntity) -> Unit,
     onToggleFavorite: (StreamItemEntity) -> Unit,
     onToggleFullscreen: () -> Unit,
+    onToggleRecord: () -> Unit,
     onCycleAspectRatio: () -> Unit,
     onOpenTracksSheet: () -> Unit,
     onEnterPip: () -> Unit,
@@ -148,171 +153,171 @@ fun LiveScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Action & Filter Toolbar Row 1: [Category Pill] [A-Z] [List/3-Grid] [Star]
+        // Single compact toolbar row: [≡ Tümü] [Search] [AZ/ZA/↕] [Grid/List] [★] [⛶] [● Record]
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val pillShape = RoundedCornerShape(12.dp)
+            val pillShape = RoundedCornerShape(10.dp)
             val categoryLabel = if (selectedCategory.isEmpty()) strings.all else (displayNames[selectedCategory] ?: selectedCategory)
-            val allCategoriesTotal = remember(categories) { categories.sumOf { it.count } }
-            val activeCategoryCount = remember(categories, selectedCategory, totalCount, allCategoriesTotal) {
-                if (selectedCategory.isEmpty()) {
-                    if (categories.isNotEmpty()) allCategoriesTotal else totalCount
-                } else {
-                    categories.firstOrNull { it.groupName == selectedCategory }?.count ?: 0
-                }
-            }
+
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
+                    .weight(1.35f)
+                    .height(44.dp)
                     .clip(pillShape)
                     .background(accent.activeCardBg)
                     .border(1.5.dp, accent.primary, pillShape)
                     .clickable { showCategorySheet = true }
                     .testTag("live_category_button")
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Menu,
-                        contentDescription = strings.categoriesSheetTitle,
-                        tint = accent.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = categoryLabel,
-                        color = accent.primary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Menu,
+                    contentDescription = strings.categoriesSheetTitle,
+                    tint = accent.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "($activeCategoryCount)",
+                    text = categoryLabel,
                     color = accent.primary,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
             ToolbarSquareButton(
-                active = sortAlpha,
-                testTag = "live_sort_alpha_toggle",
-                onClick = onToggleSortAlpha
+                active = showSearch || searchQuery.isNotEmpty(),
+                testTag = "live_search_toggle_btn",
+                onClick = { showSearch = !showSearch },
+                modifier = Modifier.weight(1f)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SortByAlpha,
-                    contentDescription = "A-Z",
-                    tint = if (sortAlpha) accent.primary else TextPrimary,
-                    modifier = Modifier.size(20.dp)
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = strings.searchHint,
+                    tint = if (showSearch || searchQuery.isNotEmpty()) accent.primary else TextPrimary,
+                    modifier = Modifier.size(18.dp)
                 )
+            }
+
+            ToolbarSquareButton(
+                active = sortMode != SortMode.DEFAULT,
+                testTag = "live_sort_mode_toggle",
+                onClick = onCycleSortMode,
+                modifier = Modifier.weight(1f)
+            ) {
+                SortModeButtonContent(mode = sortMode)
             }
 
             ToolbarSquareButton(
                 active = false,
                 testTag = "live_view_mode_toggle",
-                onClick = onToggleViewMode
+                onClick = onToggleViewMode,
+                modifier = Modifier.weight(1f)
             ) {
                 Icon(
                     imageVector = if (viewMode == ContentViewMode.GRID_3) Icons.Rounded.ViewList else Icons.Rounded.GridView,
                     contentDescription = if (viewMode == ContentViewMode.GRID_3) "List" else "3-Column Grid",
                     tint = accent.primary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
 
             ToolbarSquareButton(
                 active = favoritesOnly,
                 testTag = "live_favorites_toggle",
-                onClick = onToggleFavoritesOnly
+                onClick = onToggleFavoritesOnly,
+                modifier = Modifier.weight(1f)
             ) {
                 Icon(
                     imageVector = if (favoritesOnly) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                     contentDescription = strings.favoritesOnly,
                     tint = if (favoritesOnly) accent.primary else TextPrimary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Row 2: [Search field] [Fullscreen] [Engine/Tracks]
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = strings.searchHint,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                placeholder = { Text(strings.searchHint, color = TextTertiary, fontSize = 13.sp, maxLines = 1) },
-                singleLine = true,
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = null, tint = TextSecondary)
-                        }
-                    }
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = ObsidianInput,
-                    unfocusedContainerColor = ObsidianInput,
-                    focusedBorderColor = accent.primary,
-                    unfocusedBorderColor = ObsidianBorder,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    cursorColor = accent.primary
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("live_search_input")
-            )
 
             ToolbarSquareButton(
                 active = false,
                 testTag = "live_fullscreen_button",
-                onClick = onToggleFullscreen
+                onClick = onToggleFullscreen,
+                modifier = Modifier.weight(1f)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Fullscreen,
                     contentDescription = "Fullscreen",
                     tint = TextPrimary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
-            ToolbarSquareButton(
-                active = false,
-                testTag = "live_engine_tracks_button",
-                onClick = onOpenTracksSheet
+            // Record dot button: white dot when idle, glowing red dot while recording!
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isRecording) LiveRedBg else ObsidianSurface)
+                    .border(
+                        width = if (isRecording) 1.5.dp else 1.dp,
+                        color = if (isRecording) LiveRed else ObsidianBorder,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable(onClick = onToggleRecord)
+                    .testTag("live_record_button"),
+                contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
                         .size(12.dp)
                         .clip(CircleShape)
-                        .background(if (telemetry.isPlaying) Color.White else TextSecondary)
+                        .background(if (isRecording) LiveRed else Color.White)
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = showSearch || searchQuery.isNotEmpty()) {
+            Column {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = strings.searchHint,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    placeholder = { Text(strings.searchHint, color = TextTertiary, fontSize = 13.sp, maxLines = 1) },
+                    singleLine = true,
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            if (searchQuery.isNotEmpty()) onSearchQueryChange("") else showSearch = false
+                        }) {
+                            Icon(Icons.Rounded.Close, contentDescription = null, tint = TextSecondary)
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = ObsidianInput,
+                        unfocusedContainerColor = ObsidianInput,
+                        focusedBorderColor = accent.primary,
+                        unfocusedBorderColor = ObsidianBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = accent.primary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("live_search_input")
                 )
             }
         }
@@ -461,17 +466,45 @@ private fun ChannelGridCard(
 }
 
 @Composable
+fun SortModeButtonContent(mode: SortMode) {
+    val accent = LocalTrioAccent.current
+    when (mode) {
+        SortMode.DEFAULT -> Icon(
+            imageVector = Icons.Rounded.SwapVert,
+            contentDescription = "Varsayılan sıralama",
+            tint = TextPrimary,
+            modifier = Modifier.size(20.dp)
+        )
+        SortMode.AZ -> Text(
+            text = "AZ",
+            color = accent.primary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1
+        )
+        SortMode.ZA -> Text(
+            text = "ZA",
+            color = accent.primary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun ToolbarSquareButton(
     active: Boolean,
     testTag: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     val accent = LocalTrioAccent.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
     Box(
-        modifier = Modifier
-            .size(48.dp)
+        modifier = modifier
+            .height(44.dp)
             .clip(shape)
             .background(if (active) accent.activeCardBg else ObsidianSurface)
             .border(1.dp, if (active) accent.primary else ObsidianBorder, shape)

@@ -14,6 +14,7 @@ import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistType
 import com.example.data.local.PreferencesManager
 import com.example.data.local.SeriesEpisode
+import com.example.data.local.SortMode
 import com.example.data.local.StreamDao
 import com.example.data.local.StreamItemEntity
 import com.example.data.local.StreamType
@@ -55,9 +56,9 @@ class IptvRepository(
         favoritesOnly: Boolean,
         query: String,
         limit: Int,
-        sortAlphabetically: Boolean = false
-    ): Flow<List<StreamItemEntity>> = if (sortAlphabetically) {
-        streamDao.observeFilteredAlphaLimited(
+        sortMode: SortMode = SortMode.DEFAULT
+    ): Flow<List<StreamItemEntity>> = when (sortMode) {
+        SortMode.AZ -> streamDao.observeFilteredAlphaLimited(
             playlistId = playlistId,
             streamType = streamType,
             category = category,
@@ -65,8 +66,15 @@ class IptvRepository(
             query = query,
             limit = limit
         )
-    } else {
-        streamDao.observeFilteredLimited(
+        SortMode.ZA -> streamDao.observeFilteredAlphaDescLimited(
+            playlistId = playlistId,
+            streamType = streamType,
+            category = category,
+            favoritesOnly = favoritesOnly,
+            query = query,
+            limit = limit
+        )
+        SortMode.DEFAULT -> streamDao.observeFilteredLimited(
             playlistId = playlistId,
             streamType = streamType,
             category = category,
@@ -135,8 +143,10 @@ class IptvRepository(
     suspend fun setAccentTheme(theme: AccentTheme) = prefs.setAccentTheme(theme)
     suspend fun setViewMode(type: StreamType, mode: com.example.data.local.ContentViewMode) =
         prefs.setViewMode(type, mode)
-    suspend fun setSortAlpha(type: StreamType, sortAlpha: Boolean) =
-        prefs.setSortAlpha(type, sortAlpha)
+    suspend fun setCategoriesCompact(compact: Boolean) =
+        prefs.setCategoriesCompact(compact)
+    suspend fun setSortMode(type: StreamType, mode: SortMode) =
+        prefs.setSortMode(type, mode)
     suspend fun updateCategoryConfig(
         playlistId: Long,
         streamType: StreamType,

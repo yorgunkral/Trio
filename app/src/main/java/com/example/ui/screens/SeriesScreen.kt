@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.ViewList
@@ -61,8 +60,10 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.CategoryCount
 import com.example.data.local.ContentViewMode
 import com.example.data.local.SeriesEpisode
+import com.example.data.local.SortMode
 import com.example.data.local.StreamItemEntity
 import com.example.data.remote.GroupedSeriesCard
+import com.example.player.MediaDownloadState
 import com.example.ui.components.CategoryPickerSheet
 import com.example.ui.strings.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -84,7 +85,7 @@ fun SeriesScreen(
     displayNames: Map<String, String> = emptyMap(),
     selectedCategory: String,
     favoritesOnly: Boolean,
-    sortAlpha: Boolean,
+    sortMode: SortMode,
     viewMode: ContentViewMode,
     searchQuery: String,
     selectedSeries: StreamItemEntity?,
@@ -92,7 +93,7 @@ fun SeriesScreen(
     episodesLoading: Boolean,
     onCategorySelected: (String) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
-    onToggleSortAlpha: () -> Unit,
+    onCycleSortMode: () -> Unit,
     onToggleViewMode: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSeriesCardClick: (GroupedSeriesCard) -> Unit,
@@ -159,18 +160,13 @@ fun SeriesScreen(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (sortAlpha) accent.activeCardBg else ObsidianSurface)
-                    .border(1.dp, if (sortAlpha) accent.primary else ObsidianBorder, RoundedCornerShape(12.dp))
-                    .clickable(onClick = onToggleSortAlpha)
-                    .testTag("series_sort_alpha_toggle"),
+                    .background(if (sortMode != SortMode.DEFAULT) accent.activeCardBg else ObsidianSurface)
+                    .border(1.dp, if (sortMode != SortMode.DEFAULT) accent.primary else ObsidianBorder, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onCycleSortMode)
+                    .testTag("series_sort_mode_toggle"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.SortByAlpha,
-                    contentDescription = "A-Z",
-                    tint = if (sortAlpha) accent.primary else TextPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
+                SortModeButtonContent(mode = sortMode)
             }
 
             Box(
@@ -325,7 +321,9 @@ fun SeriesEpisodesSheet(
     series: StreamItemEntity,
     episodes: List<SeriesEpisode>,
     isLoading: Boolean,
+    downloadStates: Map<String, MediaDownloadState> = emptyMap(),
     onEpisodeClick: (SeriesEpisode) -> Unit,
+    onDownloadEpisode: (SeriesEpisode) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val accent = LocalTrioAccent.current
@@ -456,6 +454,11 @@ fun SeriesEpisodesSheet(
                                     Text(ep.duration, color = TextSecondary, fontSize = 11.sp)
                                 }
                             }
+                            DownloadIconButton(
+                                state = downloadStates["ep_${series.id}_${ep.id}"],
+                                onClick = { onDownloadEpisode(ep) },
+                                testTag = "series_download_ep_${ep.id}"
+                            )
                         }
                     }
                 }

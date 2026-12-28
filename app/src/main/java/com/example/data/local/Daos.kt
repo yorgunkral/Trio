@@ -79,6 +79,27 @@ interface StreamDao {
         limit: Int
     ): Flow<List<StreamItemEntity>>
 
+    @Query(
+        """
+        SELECT * FROM streams
+        WHERE playlistId = :playlistId
+          AND streamType = :streamType
+          AND (:category = '' OR groupName = :category)
+          AND (:favoritesOnly = 0 OR isFavorite = 1)
+          AND (:query = '' OR name LIKE '%' || :query || '%' OR groupName LIKE '%' || :query || '%')
+        ORDER BY name COLLATE NOCASE DESC, orderIndex ASC
+        LIMIT :limit
+        """
+    )
+    fun observeFilteredAlphaDescLimited(
+        playlistId: Long,
+        streamType: StreamType,
+        category: String,
+        favoritesOnly: Boolean,
+        query: String,
+        limit: Int
+    ): Flow<List<StreamItemEntity>>
+
     /**
      * Loads series items for the active category/search so M3U episodes are grouped cleanly
      * into unique Series -> Seasons -> Episodes cards without duplicates or mixing.
